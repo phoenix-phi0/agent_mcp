@@ -6,17 +6,32 @@
 # 机械步骤都是「指令」节点，由机器人跑命令表里的命令，不调模型。
 # 入口脚本要设：task repo allow test checklist wt_path project（project = 工作树目录名，卡的 cwd 是 work/{project}）
 # 可选：engineer（默认 REPO_ENGINEER）、acceptor（默认 ACCEPTOR）
+# 可选：brief（开 / 关，默认 关）。开 = 改代码之前加一个「生成任务书」指令节点（build_task_prompt），它成功（状态 成功）且 ready 为真时，
+#   第一次「改代码」的任务后面接「## 任务书（由 build_task_prompt 生成）」和任务书全文；关、ready 为假、命令非零退出、
+#   没有任务书结果时任务文字不变，照常改代码走完后面的流程。参数会被命令表拒掉的（任务过长等）由入口脚本先把 brief 降成 关。
+#   返工节点（范围返工、返工）不附任务书。换行从入口脚本的 brief_br（["\n\n", "\n"]）取，没设就用「；」「：」连接。
 开工作树
     指令 wt_add repo={repo} path={wt_path}
     记录 w
 记起点
     指令 git_mark repo={w.data.path}
     记录 m
-改代码
-    任务 {task}。在 git 工作树 {w.data.path} 里改（它是 {repo} 的副本，分支 {w.data.branch}，只有提交过的文件）。只改这些文件：{allow}；要改别的文件才能做完就写进 need_architect，不要改。改完在工作树目录里跑测试：/workspace/agent_mcp/.venv/bin/python {test}，全部通过。不 commit、不 push
-    角色 {engineer 或 REPO_ENGINEER}
-    格式 implementation
-    记录 impl
+如果 {brief} == 开
+    生成任务书
+        指令 build_task_prompt root={w.data.path} files={allow} change_text={task}
+        记录 bp
+如果 {brief} == 开 且 bp.状态 == 成功 且 bp.data.ready == 是 且 bp.data.prompt 不为空
+    改代码
+        任务 {task}。在 git 工作树 {w.data.path} 里改（它是 {repo} 的副本，分支 {w.data.branch}，只有提交过的文件）。只改这些文件：{allow}；要改别的文件才能做完就写进 need_architect，不要改。改完在工作树目录里跑测试：/workspace/agent_mcp/.venv/bin/python {test}，全部通过。不 commit、不 push{brief_br.0 或 ；}## 任务书（由 build_task_prompt 生成）{brief_br.1 或 ：}{bp.data.prompt}
+        角色 {engineer 或 REPO_ENGINEER}
+        格式 implementation
+        记录 impl
+如果 非 ({brief} == 开 且 bp.状态 == 成功 且 bp.data.ready == 是 且 bp.data.prompt 不为空)
+    改代码
+        任务 {task}。在 git 工作树 {w.data.path} 里改（它是 {repo} 的副本，分支 {w.data.branch}，只有提交过的文件）。只改这些文件：{allow}；要改别的文件才能做完就写进 need_architect，不要改。改完在工作树目录里跑测试：/workspace/agent_mcp/.venv/bin/python {test}，全部通过。不 commit、不 push
+        角色 {engineer 或 REPO_ENGINEER}
+        格式 implementation
+        记录 impl
 标记:c
 我的改动
     指令 git_mine repo={w.data.path} mark={m.data.id} allow={allow}

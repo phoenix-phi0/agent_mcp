@@ -6,12 +6,14 @@ _sys.path.insert(0, str(_pl.Path(__file__).resolve().parent))
 假回复「交上来」时顺手改工作树里的文件，模拟工程师干活。核对步骤顺序、角色、跳转、停下的位置，
 以及指令节点不消耗模型回复。"""
 import json
+import os
 import shutil
 import subprocess
 import uuid
 from pathlib import Path
 
 from dsl.client import ScriptClient
+from tools import cmd as cmdmod
 from tools import workflow_ctl as wc
 from wf_fixtures import impl
 
@@ -69,11 +71,20 @@ def setup(tmp):
     return repo, demo
 
 
-def start(demo, repo, client, wt='wt1'):
+def start(demo, repo, client, wt='wt1', **extra):
     return wc.start(demo, entry='run_code_accept.zs', mode='auto', wait=True, client=client,
                     vars={'task': '把 v.txt 改成「1 改过」', 'repo': str(repo), 'allow': '["v.txt"]', 'test': TEST,
                           'checklist': '1 v.txt 第一行是「1 改过」', 'wt': wt, 'wt_root': str(demo / 'work'),
-                          'engineer': 'ENGINEER'})
+                          'engineer': 'ENGINEER', **extra})
+
+
+def add_lib(repo):
+    """仓库里再提交一个带函数的 .py（任务书要有 .py 文件才有事实可写）。"""
+    (repo / 'lib.py').write_text('def login(user, pw):\n    """Check the password and return a token."""\n'
+                                 '    if not pw:\n        raise ValueError("empty password")\n    return "tok"\n',
+                                 encoding='utf-8')
+    git(repo, 'add', '.')
+    git(repo, 'commit', '-q', '-m', 'lib')
 
 
 def trace(s):
@@ -84,6 +95,9 @@ def trace(s):
 def run():
     tmp = ROOT / 'data/tmp' / f'wf_code_accept_{uuid.uuid4().hex[:6]}'
     tmp.mkdir(parents=True)
+    # 指令节点会往 CMD_HOME 写审计和日志：指到临时目录，结束后恢复，不在仓库里留 data/tmp/cmd
+    old_env = {k: os.environ.get(k) for k in ('CMD_HOME', 'CMD_TABLE')}
+    os.environ['CMD_HOME'] = str(tmp / 'cmd_home')
     try:
         # 1. 先越界（多建了 x.txt）→ 范围返工 → 测试过 → 验收把握低 → 升档重判通过 → 暂存 → 停在人确认
         repo, demo = setup(tmp / 'a')
@@ -155,11 +169,142 @@ def run():
         check(s['status'] == 'waiting' and s['pending']['name'] == '人判验收' and s['pending']['card'] == 'HUMAN'
               and len(c.calls) == 3, f'都拿不准：停在人判验收，不往下暂存（{s.get("pending", {}).get("name")}）')
         check(git(wt, 'diff', '--cached', '--name-only') == '', '还没暂存')
+
+        # 4. brief=开：改代码之前多一个「生成任务书」指令节点；第一次改代码带任务书，返工不带
+        BRIEF = '## 任务书（由 build_task_prompt 生成）'
+        task = '把 v.txt 改成「1 改过」，再改 lib.py 里的 login'
+        repo, demo = setup(tmp / 'd')
+        add_lib(repo)
+        wt = demo / 'work/wt1'
+        effects = {0: lambda: (wt / 'v.txt').write_text('1 改过\n', encoding='utf-8')}
+        c = Client([impl('改 v.txt'), accept('需修改', task='v.txt 要保留第一行'), impl('再改'), accept('通过')], effects)
+        s = start(demo, repo, c, brief='开', task=task, allow='["v.txt","lib.py"]')
+        names = [x['name'] for x in s['steps']]
+        check(s['status'] == 'waiting' and s['pending']['name'] == '暂存', f'brief=开 也走到暂存等人确认：{s["status"]} {s.get("error")}')
+        check(names == ['开工作树', '记起点', '生成任务书', '改代码', '我的改动', '跑测试', '基线测试', '对照失败', '验收', '抽查依据',
+                        '返工', '我的改动', '跑测试', '基线测试', '对照失败', '验收', '抽查依据', '暂存'],
+              f'步骤顺序里多了「生成任务书」且在「改代码」之前：{names}')
+        check([x['role'] for x in s['steps']][2] == 'ROBOT' and len(c.calls) == 4,
+              f'生成任务书由 ROBOT 跑，不消耗模型回复：4 次调用（实际 {len(c.calls)}）')
+        t = trace(s)
+        bp = next(e for e in t['events'] if e['type'] == 'task' and e.get('name') == '生成任务书' and e.get('status') == 'ok')
+        check(bp['result']['状态'] == '成功' and bp['result']['data']['ready'] is True
+              and bp['result']['args']['change_text'] == task and json.loads(bp['result']['args']['files']) == ['v.txt', 'lib.py'],
+              f'指令参数里含空格的需求原文整条传进去，没被切碎：{bp["result"]["args"]}')
+        p0 = c.calls[0]['prompt']
+        check(task in p0 and BRIEF in p0 and '# 任务书' in p0 and '全局资料说明' in p0
+              and p0.index(task) < p0.index(BRIEF) < p0.index('# 任务书'),
+              '工程师第一次的提示词：原任务文字后面接「## 任务书（由 build_task_prompt 生成）」和任务书全文')
+        check(f'\n\n{BRIEF}\n# 任务书' in p0 or f'\n\n{BRIEF}\n' in p0, '任务书标题和正文各自另起一行')
+        check(BRIEF not in c.calls[2]['prompt'] and '任务书' not in c.calls[2]['prompt'] and 'v.txt 要保留第一行' in c.calls[2]['prompt'],
+              '返工提示词里没有任务书，任务文字是验收给的 task')
+        check(sum(BRIEF in x['prompt'] for x in c.calls) == 1, '整个流程只有一次附任务书')
+        check([(e['target'], e['count']) for e in t['events'] if e['type'] == 'jump'] == [('c', 1)], '返工照旧跳回 c 一次')
+
+        # 5. brief=开 但任务书 ready=false（files 越界）：改代码的提示词不带任务书，流程照常往下走
+        repo, demo = setup(tmp / 'e')
+        add_lib(repo)
+        wt = demo / 'work/wt1'
+        c = Client([impl('改 v.txt'), accept('通过')], {0: lambda: (wt / 'v.txt').write_text('1 改过\n', encoding='utf-8')})
+        s = start(demo, repo, c, brief='开', allow='["v.txt","/outside/x.py"]')
+        names = [x['name'] for x in s['steps']]
+        t = trace(s)
+        bp = next(e for e in t['events'] if e['type'] == 'task' and e.get('name') == '生成任务书' and e.get('status') == 'ok')
+        check(bp['result']['data']['ready'] is False, f'任务书没准备好（files 越界）：{bp["result"]["data"].get("missing")}')
+        check(names[2:4] == ['生成任务书', '改代码'] and s['status'] == 'waiting' and s['pending']['name'] == '暂存' and len(c.calls) == 2,
+              f'流程照常往下走到暂存：{names} {s.get("status")} {s.get("error")}')
+        check('任务书' not in c.calls[0]['prompt'] and '把 v.txt 改成「1 改过」。在 git 工作树' in c.calls[0]['prompt'],
+              'ready=false：改代码的提示词不含任务书，任务文字和 brief=关时一样')
+
+        # 5a. brief=开、需求是空白：任务书同样 ready=false，提示词不带任务书
+        repo, demo = setup(tmp / 'g')
+        add_lib(repo)
+        wt = demo / 'work/wt1'
+        c = Client([impl('改 v.txt'), accept('通过')], {0: lambda: (wt / 'v.txt').write_text('1 改过\n', encoding='utf-8')})
+        s = start(demo, repo, c, brief='开', task='   ', allow='["v.txt","lib.py"]')
+        t = trace(s)
+        bp = next(e for e in t['events'] if e['type'] == 'task' and e.get('name') == '生成任务书')
+        check(bp.get('status') == 'ok' and bp['result']['data']['ready'] is False
+              and s['status'] == 'waiting' and s['pending']['name'] == '暂存' and len(c.calls) == 2
+              and BRIEF not in c.calls[0]['prompt'],
+              f'需求空白：ready=false，不附任务书，流程照常往下走（{s["status"]} {s.get("error")}）')
+
+        # 5c. brief=开 但指令的参数被命令表真的拒掉（需求超过 60000 字）：不报错停住，直接走原版改代码，走完到暂存
+        big = '把 v.txt 改成「1 改过」。' + 'x' * 60000
+        rej = cmdmod.run_as('workflow', 'build_task_prompt', {'root': str(ROOT), 'files': '["v.txt"]', 'change_text': big})
+        check(rej['status'] == 'rejected' and 'change_text' in rej['reason'], f'这条参数命令表真的拒：{rej["status"]} {rej["reason"]}')
+        repo, demo = setup(tmp / 'h')
+        add_lib(repo)
+        wt = demo / 'work/wt1'
+        c = Client([impl('改 v.txt'), accept('通过')], {0: lambda: (wt / 'v.txt').write_text('1 改过\n', encoding='utf-8')})
+        audit = Path(os.environ['CMD_HOME']) / 'audit.jsonl'
+        n_before = audit.read_text(encoding='utf-8').count('"build_task_prompt"') if audit.exists() else 0
+        # 启动入口的 vars 每项最多 4000 字，装不下 60001 字的需求：这一次临时放开入口检查，让真的超长需求进到流程里
+        old_check = wc._check_vars
+        wc._check_vars = lambda v: dict(v or {})
+        try:
+            s = start(demo, repo, c, brief='开', task=big, allow='["v.txt","lib.py"]')
+        finally:
+            wc._check_vars = old_check
+        names = [x['name'] for x in s['steps']]
+        check(s['status'] == 'waiting' and s['pending']['name'] == '暂存' and not s.get('error') and len(c.calls) == 2,
+              f'参数被拒：流程没停在生成任务书，走到暂存（{s["status"]} {s.get("pending", {}).get("name")} {s.get("error")}）')
+        check('生成任务书' not in names and names[2] == '改代码', f'参数被拒：没有生成任务书这一步，直接改代码：{names}')
+        check(BRIEF not in c.calls[0]['prompt'] and '任务书' not in c.calls[0]['prompt'] and big in c.calls[0]['prompt'],
+              '参数被拒：首次改代码提示词只有原任务文字，没有任务书')
+        n_after = audit.read_text(encoding='utf-8').count('"build_task_prompt"') if audit.exists() else 0
+        check(n_after == n_before, '参数被拒：入口先降级，没有去调 build_task_prompt')
+        check(git(wt, 'diff', '--cached', '--name-only').split() == ['v.txt'], '参数被拒：改动已暂存')
+        cmp_ = next(e for e in trace(s)['events'] if e['type'] == 'task' and e.get('name') == '对照失败' and e.get('status') == 'ok')
+        check(cmp_['result']['data']['new'] == [], '参数被拒：对照失败 new 为空')
+
+        # 5d. brief=开 指令跑了但非零退出（命令表换成退出 3 的假命令，输出里还带一行 ready=true 的 JSON）：不附任务书，走到暂存
+        table = json.loads((ROOT / 'tools/cmd_table.json').read_text(encoding='utf-8'))
+        fake = next(x for x in table['commands'] if x['name'] == 'build_task_prompt')
+        fake['steps'] = ["echo '{{\"ok\": true, \"ready\": true, \"prompt\": \"假任务书\"}}'; exit 3"]
+        (tmp / 'table_fail.json').write_text(json.dumps(table, ensure_ascii=False), encoding='utf-8')
+        os.environ['CMD_TABLE'] = str(tmp / 'table_fail.json')
+        try:
+            repo, demo = setup(tmp / 'i')
+            add_lib(repo)
+            wt = demo / 'work/wt1'
+            c = Client([impl('改 v.txt'), accept('通过')], {0: lambda: (wt / 'v.txt').write_text('1 改过\n', encoding='utf-8')})
+            s = start(demo, repo, c, brief='开', allow='["v.txt","lib.py"]')
+        finally:
+            if old_env['CMD_TABLE'] is None:
+                os.environ.pop('CMD_TABLE', None)
+            else:
+                os.environ['CMD_TABLE'] = old_env['CMD_TABLE']
+        t = trace(s)
+        bp = next(e for e in t['events'] if e['type'] == 'task' and e.get('name') == '生成任务书')
+        check(bp.get('status') == 'ok' and bp['result']['状态'] == '失败' and bp['result']['exit_code'] == 3
+              and bp['result']['data']['ready'] is True,
+              f'非零退出：指令结果是失败（输出里带 ready=true 也不算）：{bp["result"]["状态"]} {bp["result"]["exit_code"]}')
+        names = [x['name'] for x in s['steps']]
+        check(s['status'] == 'waiting' and s['pending']['name'] == '暂存' and not s.get('error') and names[2:4] == ['生成任务书', '改代码']
+              and len(c.calls) == 2, f'非零退出：流程照常走到暂存（{s["status"]} {s.get("pending", {}).get("name")} {s.get("error")}）')
+        check('任务书' not in c.calls[0]['prompt'] and '把 v.txt 改成「1 改过」。在 git 工作树' in c.calls[0]['prompt'],
+              '非零退出：首次改代码提示词无任务书，和 brief=关时一样')
+        check(git(wt, 'diff', '--cached', '--name-only').split() == ['v.txt'], '非零退出：改动已暂存')
+        cmp_ = next(e for e in t['events'] if e['type'] == 'task' and e.get('name') == '对照失败' and e.get('status') == 'ok')
+        check(cmp_['result']['data']['new'] == [], '非零退出：对照失败 new 为空')
+
+        # 5b. brief=关（不传）：没有「生成任务书」步骤，提示词和不加这个功能时一样
+        repo, demo = setup(tmp / 'f')
+        wt = demo / 'work/wt1'
+        c = Client([impl('改 v.txt'), accept('通过')], {0: lambda: (wt / 'v.txt').write_text('1 改过\n', encoding='utf-8')})
+        s = start(demo, repo, c, brief='关')
+        check('生成任务书' not in [x['name'] for x in s['steps']] and '任务书' not in c.calls[0]['prompt'], 'brief=关：不跑任务书节点')
         print('wf code accept passed')
     finally:
         for wt in tmp.glob('*/workflow_demo/work/*'):
             subprocess.run(['git', '-C', str(wt), 'worktree', 'remove', '--force', str(wt)], capture_output=True)
         shutil.rmtree(tmp, ignore_errors=True)
+        for k, v in old_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
 
 
 if __name__ == '__main__':
