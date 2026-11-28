@@ -2,7 +2,7 @@
 # 工作树只有提交过的文件（config.json 这类被忽略的配置不在里面）；分支是 wf/<wt>，人提交后再合并回主分支。
 # allow 是允许改的文件（JSON 列表，可以写 tools/*.py 这样的通配）；test 是 tests/ 下的一个测试；checklist 是验收清单。
 # 启动：workflow.start(workflow_demo, entry=run_code_accept.zs, mode=auto, vars={"task": "...", "allow": "[\"tools/x.py\"]", "test": "tests/tools/test_x.py", "checklist": "...", "wt": "agent_mcp_x"})
-# 参数：task? repo? allow? test? checklist? wt? wt_root? engineer? acceptor? brief?
+# 参数：task? repo? allow? test? checklist? wt? wt_root? engineer? acceptor? brief? lessons?
 # brief：开 / 关，默认 关；开 = 改代码前先跑 build_task_prompt 生成任务书，指令成功且 ready 为真时附给工程师。
 #   指令参数会被命令表拒掉的（task 超过 60000 字、allow 超过 3900 字——传给命令时 JSON 列表逗号后会多一个空格，上限 4000——或含 NUL）在这里先把 brief 降成 关，直接走原版改代码：
 #   引擎里命令被拒算节点出错、流程停在生成任务书那一步，.wf 里接不住，所以要在进流程之前判。
@@ -26,6 +26,13 @@
     如果 {brief_bad_task.matched} == 是 或 {brief_bad_allow.matched} == 是
         设 brief = 关
     结束
+结束
+# lessons：off / active / all，默认 off；brief=开 时传给 build_task_prompt。别的值命令表会拒（引擎里算节点出错），这里先降成 off
+设 lessons_in = {lessons 或 off}
+设 lessons = off
+设 lessons_ok = 匹配 {lessons_in} ^(off|active|all)$
+如果 {lessons_ok.matched} == 是
+    设 lessons = {lessons_in}
 结束
 设 brief_br = ["\n\n", "\n"]
 编排执行 code_accept.wf

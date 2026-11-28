@@ -15,6 +15,7 @@
 #   第一次「改代码」的任务后面接「## 任务书（由 build_task_prompt 生成）」和任务书全文；关、ready 为假、命令非零退出、
 #   没有任务书结果时任务文字不变，照常改代码走完后面的流程。参数会被命令表拒掉的（任务过长等）由入口脚本先把 brief 降成 关。
 #   返工节点（范围返工、返工）不附任务书。换行从入口脚本的 brief_br（["\n\n", "\n"]）取，没设就用「；」「：」连接。
+#   lessons（off / active / all，入口脚本保证是这三个之一，默认 off）原样传给 build_task_prompt：active / all 时任务书末尾追加经验库里适用的条目。
 开工作树
     指令 wt_add repo={repo} path={wt_path}
     记录 w
@@ -23,7 +24,7 @@
     记录 m
 如果 {brief} == 开
     生成任务书
-        指令 build_task_prompt root={w.data.path} files={allow} change_text={task}
+        指令 build_task_prompt root={w.data.path} files={allow} change_text={task} lessons={lessons}
         记录 bp
 如果 {brief} == 开 且 bp.状态 == 成功 且 bp.data.ready == 是 且 bp.data.prompt 不为空
     改代码

@@ -412,12 +412,16 @@ def test_eight_cap_section_cap_and_max_chars_accumulate(make_repo, tmp_path):
     assert 0 < len(kept) < 8
     assert len(section_of(res["prompt"])) <= 3000
     assert res["cut"]["lessons"] == 10 - len(kept)
-    # 再收紧 max_chars：少放一条，丢弃数多一
+    # 再收紧 max_chars：先给经验留位置、裁基础任务书的可选部分；经验只能整条按序丢，
+    # 用上的 + 丢掉的始终等于命中数，总长不超
     one_less = len(res["prompt"]) - 1
     res2 = run(repo, entries_dir, mode="all", max_chars=one_less)
-    assert res2["lessons"] == kept[:-1]
-    assert res2["cut"]["lessons"] == 10 - len(kept) + 1
+    assert res2["lessons"] == kept[:len(res2["lessons"])]
+    assert len(res2["lessons"]) + res2["cut"].get("lessons", 0) == 10
     assert len(res2["prompt"]) <= one_less
+    if res2["lessons"] == kept:
+        others = lambda r: sum(v for k, v in r["cut"].items() if k != "lessons")
+        assert others(res2) > others(res), "经验全保住了，那一定是基础任务书多裁了"
 
 
 def test_max_chars_boundary_exact_and_one_short(make_repo, tmp_path):
@@ -432,9 +436,28 @@ def test_max_chars_boundary_exact_and_one_short(make_repo, tmp_path):
     assert res["lessons"] == ["a1", "b1"] and len(res["prompt"]) == exact
     assert "lessons" not in res["cut"]
     short = run(repo, entries_dir, mode="all", max_chars=exact - 1)
-    assert short["lessons"] == ["a1"]
-    assert short["cut"]["lessons"] == 1
+    assert short["lessons"] in (["a1", "b1"], ["a1"], [])
+    assert len(short["lessons"]) + short["cut"].get("lessons", 0) == 2
     assert len(short["prompt"]) <= exact - 1
+
+
+def test_lessons_reserved_before_optional_facts(make_repo, tmp_path):
+    """事实多、篇幅紧时：先给经验留位置，再裁可选事实；不能让事实把篇幅占满、经验一条也放不进去。"""
+    code = "".join('def f%d(x):\n    """做第 %d 件事，返回 x。"""\n    return x\n\n' % (i, i)
+                   for i in range(40))
+    repo = make_repo({"a.py": code})
+    entries_dir = write_entries(tmp_path / "entries", {"a.md": entry("a1", body="y" * 300)})
+    off_big = pipeline.run(repo, ["a.py"], CHANGE, max_chars=100000)
+    m = len(off_big["prompt"]) - 50
+    off = pipeline.run(repo, ["a.py"], CHANGE, max_chars=m)
+    assert off["cut"], "夹具要让 off 在 m 下也得裁掉一些可选事实"
+    res = run(repo, entries_dir, mode="all", max_chars=m)
+    assert res["lessons"] == ["a1"] and "lessons" not in res["cut"]
+    assert len(res["prompt"]) <= m
+    assert sum(res["cut"].values()) > sum(off["cut"].values()), "为经验让位，多裁了可选事实"
+    assert res["ready"] is off["ready"]
+    # 结构化 missing 不受留位置影响
+    assert [x["key"] for x in res["missing"]] == [x["key"] for x in off["missing"]]
 
 
 def test_base_prompt_over_max_chars_keeps_off_prompt(make_repo, tmp_path):

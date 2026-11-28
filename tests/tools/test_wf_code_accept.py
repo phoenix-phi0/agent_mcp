@@ -200,6 +200,30 @@ def run():
               '返工提示词里没有任务书，任务文字是验收给的 task')
         check(sum(BRIEF in x['prompt'] for x in c.calls) == 1, '整个流程只有一次附任务书')
         check([(e['target'], e['count']) for e in t['events'] if e['type'] == 'jump'] == [('c', 1)], '返工照旧跳回 c 一次')
+        check(bp['result']['args'].get('lessons') == 'off' and 'lessons' not in bp['result']['data']
+              and '通用经验（来自经验库' not in p0, '不传 lessons：给命令传 off，任务书不带经验库条目')
+
+        # 4b. brief=开、lessons=all：任务书末尾带上经验库条目（真实库里 applies_to 为空的 submit_required_fields 总会命中）；
+        #     lessons 是不认识的值：入口降成 off，不会被命令表拒掉
+        LESSONS = '## 通用经验（来自经验库，供参考）'
+        for val, want in (('all', 'all'), ('bogus', 'off')):
+            repo, demo = setup(tmp / f'd_{val}')
+            add_lib(repo)
+            wt = demo / 'work/wt1'
+            c = Client([impl('改 v.txt'), accept('通过')], {0: lambda: (wt / 'v.txt').write_text('1 改过\n', encoding='utf-8')})
+            s = start(demo, repo, c, brief='开', lessons=val, task=task, allow='["v.txt","lib.py"]')
+            t = trace(s)
+            bp = next(e for e in t['events'] if e['type'] == 'task' and e.get('name') == '生成任务书' and e.get('status') == 'ok')
+            p0 = c.calls[0]['prompt']
+            check(s['status'] == 'waiting' and s['pending']['name'] == '暂存' and bp['result']['状态'] == '成功'
+                  and bp['result']['args']['lessons'] == want,
+                  f'lessons={val}：给命令传 {want}，走到暂存（{bp["result"]["args"].get("lessons")} {s.get("error")}）')
+            if want == 'all':
+                check('submit_required_fields' in bp['result']['data']['lessons'] and LESSONS in p0
+                      and '### submit_required_fields' in p0 and p0.index(BRIEF) < p0.index(LESSONS),
+                      'lessons=all：任务书末尾追加了经验库条目，工程师第一次的提示词里看得到')
+            else:
+                check(LESSONS not in p0 and 'lessons' not in bp['result']['data'], 'lessons 是不认识的值：按 off，任务书不带经验')
 
         # 5. brief=开 但任务书 ready=false（files 越界）：改代码的提示词不带任务书，流程照常往下走
         repo, demo = setup(tmp / 'e')

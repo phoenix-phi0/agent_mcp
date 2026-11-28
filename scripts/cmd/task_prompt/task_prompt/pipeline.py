@@ -206,9 +206,29 @@ def run(root: Path, files: Sequence[str], change_text: str,
         return blocked(
             list(scope_result.notes) + ast_missing + list(evidence.missing),
             change_text, aliases)
-    result = _run_full(root, scope_result, scans, symbols, evidence, ast_missing,
-                       change_text, aliases, max_asserts, max_chars)
     if lessons == 'off':
-        return result
+        return _run_full(root, scope_result, scans, symbols, evidence, ast_missing,
+                         change_text, aliases, max_asserts, max_chars)
+    # 经验库开着：先给命中的经验留出位置，再按剩下的篇幅渲染基础任务书。
+    # 否则可选事实会先把 max_chars 填满，经验一条也放不进去（事实多的任务上实测如此）。
+    # 留位置后连必写部分都放不下（required_overflow）时，退回用完整 max_chars 渲染，经验照旧按剩余篇幅丢。
+    directory = (lessons_dir if lessons_dir is not None
+                 else lessons_mod.default_lessons_dir())
+    entries, _ = lessons_mod.load_entries(directory)
+    hits = lessons_mod.select_hits(entries, lessons, scope_result.files, change_text)
+    reserve = 0
+    if hits:
+        # 以换行结尾的 prompt 追加整节多出 len(整节) + 2 字；用 'x\n' 量出来，量法和 apply_to_prompt 一致
+        probe, _, _ = lessons_mod.apply_to_prompt('x\n', hits, 10 ** 9)
+        reserve = len(probe) - 2
+    result = None
+    if 0 < reserve < max_chars:
+        result = _run_full(root, scope_result, scans, symbols, evidence, ast_missing,
+                           change_text, aliases, max_asserts, max_chars - reserve)
+        if any(m['key'] == 'required_overflow' for m in result['missing']):
+            result = None
+    if result is None:
+        result = _run_full(root, scope_result, scans, symbols, evidence, ast_missing,
+                           change_text, aliases, max_asserts, max_chars)
     return _apply_lessons(result, lessons, lessons_dir,
                           scope_result.files, change_text, max_chars)
