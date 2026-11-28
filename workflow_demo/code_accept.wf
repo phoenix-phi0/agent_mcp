@@ -1,8 +1,13 @@
 # 改代码验收：在 agent_mcp 仓库的 git 工作树里改一处代码，改完查范围、跑测试、对照失败、按清单验收，过了放进暂存区，停下等人提交。
 # 开工作树（只有提交过的文件，没有配置和密钥）→ 记起点 → 工程师改代码
-# → 我的改动（超出 allow 就返工，跳转最大 2 次）→ 跑测试 → 基线（工作树 HEAD 的副本里跑同一个测试）→ 对照失败
+# → 我的改动（超出 allow 就范围返工，最多 2 次，sr 记次数；第三次还超出不再返工、不抛错，走 HUMAN 节点「范围返工用完人判」，人交结果后接着跑测试和验收）→ 跑测试 → 基线（工作树 HEAD 的副本里跑同一个测试）→ 对照失败
 # → 验收员按 checklist 验收 → 把握低换 ACCEPTOR_SENIOR 重判 → 抽查依据（对不上也换高档重判）→ 还是把握低就交给人判
-# → 需修改就返工（跳转最大 2 次）→ 暂存我的改动（先查密钥），这个节点写了「确认 之后」：跑完停下等人确认，人自己提交
+#   （最终结果是需裁决时优先走「人裁决」，即使把握仍为低也不走「人判验收」）
+# → 需裁决（清单和任务矛盾、有两种理解、要改范围外文件）不返工，走 HUMAN 节点「人裁决」，人交通过 / 需修改后接着往下走
+# → 需修改就返工（最多 2 次，pt 记上一轮的 task 作为验收员的 previous_task，rw 每返工一次存一条，rw.1 不为空 = 已返工 2 次；返工 2 次后验收还不过，
+#   不再返工，走 HUMAN 节点「返工用完人判」：人判通过才暂存，否则流程到此结束、不暂存）
+# → 通过才暂存我的改动（先查密钥），这个节点写了「确认 之后」：跑完停下等人确认，人自己提交
+# 验收员的 suggestions（任务没写的毛病）不影响判定，通过带 suggestions 照样暂存。
 # 机械步骤都是「指令」节点，由机器人跑命令表里的命令，不调模型。
 # 入口脚本要设：task repo allow test checklist wt_path project（project = 工作树目录名，卡的 cwd 是 work/{project}）
 # 可选：engineer（默认 REPO_ENGINEER）、acceptor（默认 ACCEPTOR）
@@ -32,17 +37,28 @@
         角色 {engineer 或 REPO_ENGINEER}
         格式 implementation
         记录 impl
+清空 pt
+清空 rw
+清空 sr
 标记:c
 我的改动
     指令 git_mine repo={w.data.path} mark={m.data.id} allow={allow}
     记录 mine
-如果 mine.状态 == 失败
+如果 mine.状态 == 失败 且 sr.1 为空
+    存储 sr mine.状态
     范围返工
         任务 改动超出了允许的文件。范围外：{mine.data.outside}；归属不明：{mine.data.unclear}。把这些文件恢复成开工时的样子（改过的用 git checkout 恢复，新建的删掉）；确实要改它们才能做完的，写进 need_architect。只允许改：{allow}。改完跑 /workspace/agent_mcp/.venv/bin/python {test}
         角色 {engineer 或 REPO_ENGINEER}
         格式 implementation
         记录 impl
     跳转 c 最大 2
+如果 mine.状态 == 失败 且 sr.1 不为空
+    范围返工用完人判
+        任务 改动超出允许的文件，已经范围返工 2 次仍没恢复，不再自动返工，请人看一眼：范围外：{mine.data.outside}；归属不明：{mine.data.unclear}。只允许改：{allow}。人交结果后流程接着跑测试和验收（验收员仍要核对只改了允许的文件），暂存时只放允许文件里的改动，归属不明就一个都不放。参考文本 mine 是最后一次「我的改动」的结果
+        角色 HUMAN
+        文本 impl mine=mine.data
+        格式 accept_check
+        记录 sh
 跑测试
     指令 dir_test dir={w.data.path} path={test}
     记录 t
@@ -53,16 +69,16 @@
     指令 compare_failures base={h.结果} now={t.结果} name={test}
     记录 f
 验收
-    任务 按清单验收这次的改动。清单：{checklist}。另外两条必查：只改了允许的文件（{allow}，看参考文本 mine）；测试没有新挂的（看参考文本 failures 的 new，test 是这次的测试输出）。参考文本 impl 是工程师的实现记录。仓库副本在 {w.data.path}，只读
+    任务 按清单验收这次的改动。清单：{checklist}。另外两条必查：只改了允许的文件（{allow}，看参考文本 mine）；测试没有新挂的（看参考文本 failures 的 new，test 是这次的测试输出）。参考文本 impl 是工程师的实现记录。判不满足只限违反任务或清单明文要求、或测试挂了；任务没写的毛病只写进 suggestions。清单和任务互相矛盾、任务有两种理解、或必须改范围外的文件时判需裁决，在 question 里写清要人决定什么。参考文本 previous_task 是上一轮验收提的返工要求（空列表就是第一轮）：有 previous_task 时只核对它做到没有，加清单有没有被改坏和测试有没有新挂（回归），不加新要求。仓库副本在 {w.data.path}，只读
     角色 {acceptor 或 ACCEPTOR}
-    文本 impl mine=mine.data test=t.结果 failures=f.data
+    文本 impl mine=mine.data test=t.结果 failures=f.data previous_task=pt
     格式 accept_check
     记录 acc
 如果 acc.把握 == 低
     升档验收
-        任务 上一位验收员对这份清单把握低，你来重判（参考文本 previous 是它的结果，只当线索）。清单：{checklist}。另外两条必查：只改了允许的文件（{allow}，看 mine）；测试没有新挂的（看 failures 的 new）。仓库副本在 {w.data.path}，只读
+        任务 上一位验收员对这份清单把握低，你来重判（参考文本 previous 是它的结果，只当线索）。清单：{checklist}。另外两条必查：只改了允许的文件（{allow}，看 mine）；测试没有新挂的（看 failures 的 new）。判不满足只限违反明文要求或测试挂了，任务没写的毛病只写进 suggestions；清单和任务矛盾、有两种理解、必须改范围外文件时判需裁决并写 question。参考文本 previous_task 是上一轮验收提的返工要求（空列表就是第一轮）：有 previous_task 时只核对它和回归，不加新要求。仓库副本在 {w.data.path}，只读
         角色 ACCEPTOR_SENIOR
-        文本 impl mine=mine.data test=t.结果 failures=f.data previous=acc
+        文本 impl mine=mine.data test=t.结果 failures=f.data previous=acc previous_task=pt
         格式 accept_check
         记录 acc
 抽查依据
@@ -70,27 +86,45 @@
     记录 ev
 如果 ev.状态 == 失败
     依据重判
-        任务 验收结果里有依据对不上代码（参考文本 evidence 的 bad 列出了哪几条、为什么），按同一份清单重判，对不上的那几条自己重新找代码写依据。清单：{checklist}。另外两条必查：只改了允许的文件（{allow}）；测试没有新挂的。仓库副本在 {w.data.path}，只读
+        任务 验收结果里有依据对不上代码（参考文本 evidence 的 bad 列出了哪几条、为什么），按同一份清单重判，对不上的那几条自己重新找代码写依据。清单：{checklist}。另外两条必查：只改了允许的文件（{allow}）；测试没有新挂的。判不满足只限违反明文要求或测试挂了；清单和任务矛盾、有两种理解、必须改范围外文件时判需裁决并写 question。参考文本 previous_task 是上一轮验收提的返工要求（空列表就是第一轮）：有 previous_task 时只核对它和回归，不加新要求。仓库副本在 {w.data.path}，只读
         角色 ACCEPTOR_SENIOR
-        文本 impl mine=mine.data test=t.结果 failures=f.data previous=acc evidence=ev.data
+        文本 impl mine=mine.data test=t.结果 failures=f.data previous=acc evidence=ev.data previous_task=pt
         格式 accept_check
         记录 acc
-如果 acc.把握 == 低
+如果 acc.把握 == 低 且 acc.decide != 需裁决
     人判验收
-        任务 两位验收员都拿不准（把握低），请人按清单判一次：{checklist}。参考文本 previous 是最后一位验收员的结果
+        任务 两位验收员都拿不准（把握低），请人按清单判一次：{checklist}。参考文本 previous 是最后一位验收员的结果；previous_task 是上一轮验收提的返工要求（空列表就是第一轮）：有 previous_task 时只核对它做到没有，加清单有没有被改坏和测试有没有新挂（回归），不加新要求
+        角色 HUMAN
+        文本 impl mine=mine.data test=t.结果 failures=f.data previous=acc previous_task=pt
+        格式 accept_check
+        记录 acc
+如果 acc.decide == 需裁决
+    人裁决
+        任务 验收员判需裁决，不返工，请人决定：{acc.question}。人交的结果按 accept_check：通过就往下暂存，需修改（写 task）就返工。参考文本 previous 是验收员的结果；清单：{checklist}
         角色 HUMAN
         文本 impl mine=mine.data test=t.结果 failures=f.data previous=acc
         格式 accept_check
         记录 acc
-如果 acc.decide == 需修改
+如果 acc.decide == 需修改 且 rw.1 不为空
+    返工用完人判
+        任务 已经返工 2 次，验收仍判需修改，不再自动返工，请人判一次：通过就往下暂存；需修改或需裁决就到此停下，不暂存。当前代码就是最后一次返工后的样子，测试和验收都是针对它的。参考文本 previous 是最后一次验收的结果；previous_task 是最后一次返工用的要求：只核对它做到没有，加清单有没有被改坏和测试有没有新挂（回归），不加新要求；清单：{checklist}
+        角色 HUMAN
+        文本 impl mine=mine.data test=t.结果 failures=f.data previous=acc previous_task=pt
+        格式 accept_check
+        记录 acc
+如果 acc.decide == 需修改 且 rw.1 为空
+    清空 pt
+    存储 pt acc.task
+    存储 rw acc.task
     返工
         任务 {acc.task}。在工作树 {w.data.path} 里改，只改这些文件：{allow}。已有的测试不要为了通过而放宽或删掉。改完跑 /workspace/agent_mcp/.venv/bin/python {test}，全部通过。不 commit、不 push
         角色 {engineer 或 REPO_ENGINEER}
         格式 implementation
         记录 impl
     跳转 c 最大 2
-暂存
-    任务 验收通过的改动放进工作树 {w.data.path} 的暂存区（分支 {w.data.branch}）。跑完停下等人确认：看暂存结果（状态不是成功时写了原因：查到密钥、补丁冲突等），通过（approve）就结束，人自己提交；打回（reject）就重做这一步
-    指令 git_stage_mine repo={w.data.path} mark={m.data.id} allow={allow}
-    确认 之后
-    记录 st
+如果 acc.decide == 通过
+    暂存
+        任务 验收通过的改动放进工作树 {w.data.path} 的暂存区（分支 {w.data.branch}）。跑完停下等人确认：看暂存结果（状态不是成功时写了原因：查到密钥、补丁冲突等），通过（approve）就结束，人自己提交；打回（reject）就重做这一步
+        指令 git_stage_mine repo={w.data.path} mark={m.data.id} allow={allow}
+        确认 之后
+        记录 st

@@ -63,6 +63,14 @@ def run():
           'accept_check：有一条把握低、总把握写低，能过')
     check(not wf_submit.validate(fmt('accept_check'), dict(ok_acc, checked=[dict(item, 依据=[{'出处': 'run_test 输出', '原文': 'EXIT=0'}])])),
           'accept_check：依据可以是命令输出原文')
+    bad_item = dict(item, result='不满足')
+    check(wf_submit.validate(fmt('accept_check'), dict(ok_acc, decide='需裁决', checked=[bad_item])),
+          'accept_check：需裁决不写 question，不收')
+    check(not wf_submit.validate(fmt('accept_check'), dict(ok_acc, decide='需裁决', checked=[bad_item], question='先改哪个文件？')),
+          'accept_check：需裁决写了 question，可以没有 task')
+    check(not wf_submit.validate(fmt('accept_check'), dict(ok_acc, suggestions=['没写的边界：空串'])),
+          'accept_check：通过带 suggestions 能过')
+    check(wf_submit.validate(fmt('accept_check'), dict(ok_acc, suggestions='不是列表')), 'accept_check：suggestions 不是字符串列表，不收')
     check(not (DEMO / 'formats/code_review.json').exists(), '旧的 code_review 格式删了（换成 accept_check）')
     check(json.loads((DEMO / 'formats/acceptance.json').read_text(encoding='utf-8'))['required'][0] == 'decide'
           and '把握' not in (DEMO / 'formats/acceptance.json').read_text(encoding='utf-8'),

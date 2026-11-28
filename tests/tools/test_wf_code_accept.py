@@ -295,6 +295,162 @@ def run():
         c = Client([impl('改 v.txt'), accept('通过')], {0: lambda: (wt / 'v.txt').write_text('1 改过\n', encoding='utf-8')})
         s = start(demo, repo, c, brief='关')
         check('生成任务书' not in [x['name'] for x in s['steps']] and '任务书' not in c.calls[0]['prompt'], 'brief=关：不跑任务书节点')
+        # 6. 验收判通过但带 suggestions：不返工，直接暂存；suggestions 在验收结果里原样留着
+        repo, demo = setup(tmp / 'j')
+        wt = demo / 'work/wt1'
+        sug = ['v.txt 没写结尾换行以外的校验']
+        c = Client([impl('改 v.txt'), dict(accept('通过'), suggestions=sug)],
+                   {0: lambda: (wt / 'v.txt').write_text('1 改过\n', encoding='utf-8')})
+        s = start(demo, repo, c)
+        names = [x['name'] for x in s['steps']]
+        check(s['status'] == 'waiting' and s['pending']['name'] == '暂存' and '返工' not in names and len(c.calls) == 2
+              and git(wt, 'diff', '--cached', '--name-only').split() == ['v.txt'],
+              f'通过带 suggestions：不返工，直接暂存（{names} {s.get("error")}）')
+        acc = next(e for e in trace(s)['events'] if e['type'] == 'task' and e.get('name') == '验收' and e.get('status') == 'ok')
+        check(acc['result']['suggestions'] == sug, '验收结果里带着 suggestions')
+
+        # 7. 验收判需裁决：不返工，停在 HUMAN 节点「人裁决」，任务里看得到 question；人交通过后走到暂存
+        repo, demo = setup(tmp / 'k')
+        wt = demo / 'work/wt1'
+        q = '清单第 1 条和任务矛盾：先改 v.txt 还是先改 lib.py？'
+        c = Client([impl('改 v.txt'), dict(accept('需裁决'), question=q)],
+                   {0: lambda: (wt / 'v.txt').write_text('1 改过\n', encoding='utf-8')})
+        s = start(demo, repo, c)
+        names = [x['name'] for x in s['steps']]
+        pd = s.get('pending', {})
+        check(s['status'] == 'waiting' and pd.get('name') == '人裁决' and pd.get('card') == 'HUMAN'
+              and '返工' not in names and len(c.calls) == 2 and git(wt, 'diff', '--cached', '--name-only') == '',
+              f'需裁决：停在人裁决（HUMAN），不返工，没暂存（{pd.get("name")} {s.get("error")}）')
+        human_task = next(e for e in trace(s)['events'] if e.get('name') == '人裁决')
+        check(q in json.dumps(human_task, ensure_ascii=False), '人裁决的任务里带着验收员的 question')
+        s2 = wc.submit(s['run'], accept('通过'), client=c, wait=True)
+        names = [x['name'] for x in s2['steps']]
+        check(s2['status'] == 'waiting' and s2['pending']['name'] == '暂存' and '返工' not in names and len(c.calls) == 2
+              and git(wt, 'diff', '--cached', '--name-only').split() == ['v.txt'],
+              f'人裁决交通过：接着暂存，不调模型（{names} {s2.get("error")}）')
+
+        # 8. 返工后的验收带 previous_task（= 上一轮验收的 task），第一轮验收没有（空列表）；升档验收同样带
+        repo, demo = setup(tmp / 'l')
+        wt = demo / 'work/wt1'
+        t1 = 'v.txt 第一行要保留「1」开头并加上说明'
+        c = Client([impl('改 v.txt'), accept('需修改', task=t1), impl('再改'), accept('通过', '低'), accept('通过')],
+                   {0: lambda: (wt / 'v.txt').write_text('1 改过\n', encoding='utf-8')})
+        s = start(demo, repo, c)
+        names = [x['name'] for x in s['steps']]
+        check(s['status'] == 'waiting' and s['pending']['name'] == '暂存', f'返工一次后通过，暂存：{names} {s.get("error")}')
+        first, second, senior = c.calls[1]['prompt'], c.calls[3]['prompt'], c.calls[4]['prompt']
+        key = json.dumps(t1, ensure_ascii=False)
+        check('"previous_task": []' in first and key not in first, '第一轮验收：previous_task 是空的')
+        check(f'"previous_task": [{key}]' in second, '返工后的验收：previous_task 等于上一轮的 task')
+        check(f'"previous_task": [{key}]' in senior, '返工后升档验收：同样带 previous_task')
+        check('只核对' in second and '不加新要求' in second, '验收任务里写明有 previous_task 时只核对它和回归')
+
+        # 8b. 返工后两位验收员都低把握给出非需裁决结论：停在「人判验收」，人收到上一轮实际用于返工的 task
+        repo, demo = setup(tmp / 'l2')
+        wt = demo / 'work/wt1'
+        t2 = 'v.txt 第一行要保留「1」开头并写明改了什么'
+        c = Client([impl('改 v.txt'), accept('需修改', task=t2), impl('再改'), accept('通过', '低'), accept('通过', '低')],
+                   {0: lambda: (wt / 'v.txt').write_text('1 改过\n', encoding='utf-8')})
+        s = start(demo, repo, c)
+        names = [x['name'] for x in s['steps']]
+        pd = s.get('pending', {})
+        check(s['status'] == 'waiting' and pd.get('name') == '人判验收' and pd.get('card') == 'HUMAN'
+              and names.count('返工') == 1 and names.count('验收') == 2 and names.count('升档验收') == 1
+              and len(c.calls) == 5 and git(wt, 'diff', '--cached', '--name-only') == '',
+              f'返工后两位验收员都拿不准：停在人判验收，不暂存（{names} {pd.get("name")} {s.get("error")}）')
+        rework_prompt = c.calls[2]['prompt']
+        check(t2 in rework_prompt, '返工拿到的就是上一轮验收的 task')
+        human_task = json.dumps(next(e for e in trace(s)['events'] if e.get('name') == '人判验收'), ensure_ascii=False)
+        key2 = json.dumps(t2, ensure_ascii=False)
+        check(f'"previous_task": [{key2}]' in human_task,
+              '人判验收收到 previous_task，等于上一轮实际用于返工的 task')
+        check('只核对' in human_task and '不加新要求' in human_task, '人判验收的任务里写明有 previous_task 时只核对它和回归')
+        # 第一轮就拿不准的人判验收（场景 3 同款）：previous_task 是空列表
+        repo, demo = setup(tmp / 'l3')
+        wt = demo / 'work/wt1'
+        c = Client([impl('改 v.txt'), accept('通过', '低'), accept('通过', '低')],
+                   {0: lambda: (wt / 'v.txt').write_text('1 改过\n', encoding='utf-8')})
+        s = start(demo, repo, c)
+        human_task = json.dumps(next(e for e in trace(s)['events'] if e.get('name') == '人判验收'), ensure_ascii=False)
+        check(s['status'] == 'waiting' and s['pending']['name'] == '人判验收' and '"previous_task": []' in human_task,
+              '第一轮的人判验收：previous_task 是空列表')
+
+        # 9. 返工 2 次后验收还不过：不再返工，停在 HUMAN 节点「返工用完人判」；人判通过才暂存
+        def rework_run(sub, human_reply):
+            repo, demo = setup(tmp / sub)
+            wt = demo / 'work/wt1'
+            c = Client([impl('改 v.txt'), accept('需修改', task='要求一'), impl('改一'), accept('需修改', task='要求二'),
+                        impl('改二'), accept('需修改', task='要求三')],
+                       {0: lambda: (wt / 'v.txt').write_text('1 改过\n', encoding='utf-8')})
+            s = start(demo, repo, c)
+            names = [x['name'] for x in s['steps']]
+            pd = s.get('pending', {})
+            check(s['status'] == 'waiting' and pd.get('name') == '返工用完人判' and pd.get('card') == 'HUMAN'
+                  and names.count('返工') == 2 and len(c.calls) == 6 and git(wt, 'diff', '--cached', '--name-only') == '',
+                  f'返工 2 次后第三次验收还是需修改：停在返工用完人判，不再返工、不暂存（{names} {pd.get("name")} {s.get("error")}）')
+            check([(e['target'], e['count']) for e in trace(s)['events'] if e['type'] == 'jump'] == [('c', 1), ('c', 2)],
+                  '只跳回了 2 次，没有跑第三次返工')
+            human_task = json.dumps(next(e for e in trace(s)['events'] if e.get('name') == '返工用完人判'), ensure_ascii=False)
+            check('"previous_task": ["要求二"]' in human_task and '要求一' not in human_task.split('"previous_task"')[1].split(']')[0]
+                  and '要求二' in c.calls[4]['prompt'],
+                  '返工用完人判收到 previous_task = ["要求二"]，等于最后一次实际返工的 task')
+            check('只核对' in human_task and '不加新要求' in human_task, '返工用完人判的任务里写明只核对上一轮返工要求和回归')
+            return c, wt, wc.submit(s['run'], human_reply, client=c, wait=True)
+
+        c, wt, s2 = rework_run('m', accept('通过'))
+        check(s2['status'] == 'waiting' and s2['pending']['name'] == '暂存' and len(c.calls) == 6
+              and git(wt, 'diff', '--cached', '--name-only').split() == ['v.txt'], f'人判通过：接着暂存（{s2.get("error")}）')
+        c, wt, s2 = rework_run('n', accept('需修改', task='还是不行'))
+        check(s2['status'] == 'done' and '暂存' not in [x['name'] for x in s2['steps']] and len(c.calls) == 6
+              and git(wt, 'diff', '--cached', '--name-only') == '', f'人判需修改：流程到此结束，不暂存、不再返工（{s2["status"]} {s2.get("error")}）')
+
+        # 10. 最终验收判需裁决、把握仍为低（两位验收员都低）：优先停在「人裁决」（带 question），不走「人判验收」、不返工；人交通过后暂存
+        repo, demo = setup(tmp / 'o')
+        wt = demo / 'work/wt1'
+        q = '清单和任务矛盾：以哪个为准？'
+        low = dict(accept('需裁决', '低'), question=q)
+        c = Client([impl('改 v.txt'), low, low], {0: lambda: (wt / 'v.txt').write_text('1 改过\n', encoding='utf-8')})
+        s = start(demo, repo, c)
+        names = [x['name'] for x in s['steps']]
+        pd = s.get('pending', {})
+        check(s['status'] == 'waiting' and pd.get('name') == '人裁决' and pd.get('card') == 'HUMAN' and '人判验收' not in names
+              and '升档验收' in names and '返工' not in names and len(c.calls) == 3 and git(wt, 'diff', '--cached', '--name-only') == '',
+              f'需裁决且把握低：停在人裁决，不走人判验收、不返工、不暂存（{names} {pd.get("name")} {s.get("error")}）')
+        check(q in json.dumps(next(e for e in trace(s)['events'] if e.get('name') == '人裁决'), ensure_ascii=False),
+              '低把握需裁决：人裁决的任务里带着 question')
+        s2 = wc.submit(s['run'], accept('通过'), client=c, wait=True)
+        names = [x['name'] for x in s2['steps']]
+        check(s2['status'] == 'waiting' and s2['pending']['name'] == '暂存' and '返工' not in names and len(c.calls) == 3
+              and git(wt, 'diff', '--cached', '--name-only').split() == ['v.txt'],
+              f'低把握需裁决：人交通过后暂存（{names} {s2.get("error")}）')
+
+        # 11. 连续范围返工用完（第三次我的改动还是超出）：不抛错，停在 HUMAN「范围返工用完人判」，不暂存
+        def scope_run(sub):
+            repo, demo = setup(tmp / sub)
+            wt = demo / 'work/wt1'
+            c = Client([impl('改 v.txt'), impl('没删'), impl('还是没删'), accept('通过')],
+                       {0: lambda: ((wt / 'v.txt').write_text('1 改过\n', encoding='utf-8'),
+                                    (wt / 'x.txt').write_text('越界\n', encoding='utf-8'))})
+            return repo, wt, c, start(demo, repo, c)
+
+        repo, wt, c, s = scope_run('p')
+        names = [x['name'] for x in s['steps']]
+        pd = s.get('pending', {})
+        check(s['status'] == 'waiting' and not s.get('error') and pd.get('name') == '范围返工用完人判' and pd.get('card') == 'HUMAN'
+              and names.count('范围返工') == 2 and names.count('我的改动') == 3 and '跑测试' not in names
+              and len(c.calls) == 3 and git(wt, 'diff', '--cached', '--name-only') == '',
+              f'范围返工 2 次用完：停在范围返工用完人判，不抛错、不再返工、不跑测试、不暂存（{names} {pd.get("name")} {s.get("error")}）')
+        check([(e['target'], e['count']) for e in trace(s)['events'] if e['type'] in ('jump', 'jump_exhausted')] == [('c', 1), ('c', 2)],
+              '只跳回了 2 次，没有触发跳转超限')
+        check('x.txt' in json.dumps(next(e for e in trace(s)['events'] if e.get('name') == '范围返工用完人判'), ensure_ascii=False),
+              '人判的任务里写了范围外的文件')
+        # 人交结果后继续跑测试和验收；暂存仍只放允许文件（x.txt 不进暂存区）
+        s2 = wc.submit(s['run'], accept('通过'), client=c, wait=True)
+        names = [x['name'] for x in s2['steps']]
+        check(s2['status'] == 'waiting' and not s2.get('error') and names[-1] in ('验收', '抽查依据', '暂存') and '跑测试' in names,
+              f'人交结果后接着跑测试和验收（{names} {s2.get("error")}）')
+        if s2['pending']['name'] == '暂存':
+            check(git(wt, 'diff', '--cached', '--name-only').split() == ['v.txt'], '暂存只放允许文件，x.txt 不进暂存区')
         print('wf code accept passed')
     finally:
         for wt in tmp.glob('*/workflow_demo/work/*'):

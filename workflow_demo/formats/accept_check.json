@@ -1,10 +1,10 @@
 {
  "type": "object",
- "description": "按清单验收：逐条读代码和命令输出下结论，每条写依据（文件:行加原文，或命令输出原文）和把握。有一条不满足或未验证就判需修改。总把握取各条里最低的：有一条是低，总把握就是低，流程会换高一档的卡再判。只读，不改文件。",
+ "description": "按清单验收：逐条读代码和命令输出下结论，每条写依据（文件:行加原文，或命令输出原文）和把握。有一条不满足或未验证就判需修改；清单和任务互相矛盾、任务在关键处有两种理解、或必须改允许范围外的文件时判需裁决（question 写清要人决定什么，不用写 task，不返工）。任务没写的边界、健壮性、风格问题只写进 suggestions，不影响判定。总把握取各条里最低的：有一条是低，总把握就是低，流程会换高一档的卡再判。只读，不改文件。",
  "additionalProperties": false,
  "required": ["decide", "summary", "把握", "checked"],
  "properties": {
-  "decide": {"enum": ["通过", "需修改"]},
+  "decide": {"enum": ["通过", "需修改", "需裁决"]},
   "summary": {"type": "string", "minLength": 1},
   "把握": {"enum": ["高", "中", "低"], "description": "总把握：各条里最低的那个"},
   "checked": {
@@ -32,10 +32,15 @@
                "then": {"properties": {"依据": {"minItems": 1}}}}]
    }
   },
-  "task": {"type": "string", "minLength": 1, "description": "需修改时必填：工程师能照做的返工要求（哪个文件哪里、期望怎样、怎么证明）"}
+  "task": {"type": "string", "minLength": 1, "description": "需修改时必填：工程师能照做的返工要求（哪个文件哪里、期望怎样、怎么证明）；只能写违反任务或清单明文要求的毛病"},
+  "suggestions": {"type": "array", "items": {"type": "string", "minLength": 1},
+                  "description": "可选：任务没写、但看到的边界、健壮性、风格问题；只供人参考，不影响判定、不返工"},
+  "question": {"type": "string", "minLength": 1,
+               "description": "需裁决时必填：要人决定什么（两种理解各是什么 / 要动哪个范围外的文件、为什么）"}
  },
  "allOf": [
   {"if": {"properties": {"decide": {"const": "需修改"}}, "required": ["decide"]}, "then": {"required": ["task"]}},
+  {"if": {"properties": {"decide": {"const": "需裁决"}}, "required": ["decide"]}, "then": {"required": ["question"]}},
   {"if": {"properties": {"decide": {"const": "通过"}}, "required": ["decide"]},
    "then": {"properties": {"checked": {"items": {"properties": {"result": {"const": "满足"}}}}}}},
   {"if": {"properties": {"checked": {"contains": {"properties": {"把握": {"const": "低"}}, "required": ["把握"]}}}, "required": ["checked"]},
