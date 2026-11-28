@@ -32,6 +32,8 @@ def _build_parser() -> argparse.ArgumentParser:
                    default=str(config.DEFAULT_MAX_ASSERTS))
     p.add_argument("--max-chars", dest="max_chars",
                    default=str(config.DEFAULT_MAX_CHARS))
+    p.add_argument("--lessons", default="off")
+    p.add_argument("--lessons-dir", dest="lessons_dir", default=None)
     return p
 
 
@@ -111,6 +113,8 @@ def _run(argv: Sequence[str]) -> Dict[str, Any]:
     max_chars = _parse_int("--max-chars", ns.max_chars, 1)
     if ns.mode not in config.SUPPORTED_MODES:
         raise ToolError("ARGS_INVALID", "--mode 只能是 " + "/".join(config.SUPPORTED_MODES))
+    if ns.lessons not in ("off", "active", "all"):
+        raise ToolError("ARGS_INVALID", "--lessons 只能是 off/active/all")
     # ② rework
     if ns.mode == "rework":
         raise ToolError("NOT_IMPLEMENTED", "rework 模式未实现，请改用 first")
@@ -125,7 +129,8 @@ def _run(argv: Sequence[str]) -> Dict[str, Any]:
     # ⑤ files 形态
     files = _load_files(ns.files)
     # ⑥ 流程
-    return pipeline.run(Path(ns.root), files, change_text, max_asserts, max_chars)
+    return pipeline.run(Path(ns.root), files, change_text, max_asserts, max_chars,
+                        lessons=ns.lessons, lessons_dir=ns.lessons_dir)
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

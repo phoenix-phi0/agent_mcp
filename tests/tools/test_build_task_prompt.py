@@ -101,6 +101,22 @@ class BuildTaskPromptTests(unittest.TestCase):
                 self.assertEqual(out['status'], 'ok', out)
         self.assertNotIn('build_task_prompt', {c['name'] for c in cmd.list_as('small_model')})
 
+    def test_g_lessons_all(self):
+        res, _ = self.result(self.args(lessons='all'))
+        self.assertIn('submit_required_fields', res['lessons'])
+        self.assertIn('### submit_required_fields', res['prompt'])
+        self.assertIn('## 通用经验（来自经验库，供参考）', res['prompt'])
+
+    def test_h_lessons_active_empty(self):
+        res, _ = self.result(self.args(lessons='active'))
+        self.assertEqual(res['lessons'], [])
+        res_off, _ = self.result(self.args())
+        self.assertEqual(res['prompt'], res_off['prompt'])
+
+    def test_i_lessons_bad_rejected(self):
+        out = self.call(self.args(lessons='bad'))
+        self.assertEqual(out['status'], 'rejected', out)
+
     def test_f_uses_this_tree(self):
         table = json.loads(Path(os.environ['CMD_TABLE']).read_text(encoding='utf-8'))
         command = next(c for c in table['commands'] if c['name'] == 'build_task_prompt')

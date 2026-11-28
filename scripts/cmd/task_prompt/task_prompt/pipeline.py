@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 from task_prompt import ast_adapter
 from task_prompt import config
 from task_prompt import contract_adapter
+from task_prompt import lessons as lessons_mod
 from task_prompt import reconcile as reconcile_mod
 from task_prompt import render as render_mod
 from task_prompt import scope as scope_mod
@@ -122,14 +123,53 @@ def _run_full(root, scope_result, scans, symbols, evidence, ast_missing,
     }
 
 
+def _apply_lessons(result: Dict[str, Any], lessons: str, lessons_dir,
+                   files: Sequence[str], change_text: str,
+                   max_chars: int) -> Dict[str, Any]:
+    """经验库追加（步骤 10 之后）：只在 run() 里调，_run_full 的签名不动，
+    旧测试里 10 参数的 fake_full 才能继续用。"""
+    directory = (lessons_dir if lessons_dir is not None
+                 else lessons_mod.default_lessons_dir())
+    entries, lessons_missing = lessons_mod.load_entries(directory)
+    chosen = lessons_mod.select_hits(entries, lessons, files, change_text)
+    if lessons_missing:
+        missing = _merge_missing(
+            [MissingItem(m['key'], m.get('reason', ''),
+                         bool(m.get('blocking', False)))
+             for m in result['missing']], lessons_missing)
+        result['missing'] = [m.to_dict() for m in missing]
+        result['ready'] = not any(m.blocking for m in missing)
+    if result['prompt']:
+        new_prompt, used, dropped = lessons_mod.apply_to_prompt(
+            result['prompt'], chosen, max_chars)
+        result['prompt'] = new_prompt
+        if dropped:
+            cut = dict(result['cut'])
+            cut['lessons'] = cut.get('lessons', 0) + dropped
+            result['cut'] = cut
+    else:
+        used = []
+    result['lessons'] = used
+    return result
+
+
 def run(root: Path, files: Sequence[str], change_text: str,
-        max_asserts: int = 3, max_chars: int = 6000) -> Dict[str, Any]:
+        max_asserts: int = 3, max_chars: int = 6000,
+        lessons: str = 'off', lessons_dir: Optional[str] = None) -> Dict[str, Any]:
+    if lessons not in lessons_mod.LESSONS_MODES:
+        raise ToolError('ARGS_INVALID', '--lessons 只能是 off/active/all')
     # (1)
     if not os.path.isdir(root):
         raise ToolError('ROOT_INVALID', 'root 不是目录')
     # (2) 约定损坏先于 files 校验
     contract = contract_adapter.load_contract(root)
     aliases = _merge_aliases(contract)
+
+    def blocked(missing, change_text, aliases):
+        result = _blocked_result(missing, change_text, aliases)
+        if lessons != 'off':
+            result['lessons'] = []
+        return result
     # (3)
     scope_result = scope_mod.resolve_files(root, files)
     # (4)
@@ -137,7 +177,7 @@ def run(root: Path, files: Sequence[str], change_text: str,
     if change_text.strip() == '':
         need_missing.append(MissingItem('change_text', '没有改动需求', True))
     if scope_result.blocked or need_missing:
-        return _blocked_result(
+        return blocked(
             list(scope_result.notes) + list(scope_result.blocked) + need_missing,
             change_text, aliases)
     # (5)
@@ -156,15 +196,19 @@ def run(root: Path, files: Sequence[str], change_text: str,
         if reason is not None:
             ast_missing.append(MissingItem('ast:' + path, reason, False))
     if escape_missing:
-        return _blocked_result(
+        return blocked(
             list(scope_result.notes) + ast_missing + escape_missing,
             change_text, aliases)
     # (6)
     symbols = ast_adapter.code_symbols(scans)
     evidence = contract_adapter.build_evidence(root, contract, scope_result.files, scans)
     if any(m.blocking for m in evidence.missing):
-        return _blocked_result(
+        return blocked(
             list(scope_result.notes) + ast_missing + list(evidence.missing),
             change_text, aliases)
-    return _run_full(root, scope_result, scans, symbols, evidence, ast_missing,
-                     change_text, aliases, max_asserts, max_chars)
+    result = _run_full(root, scope_result, scans, symbols, evidence, ast_missing,
+                       change_text, aliases, max_asserts, max_chars)
+    if lessons == 'off':
+        return result
+    return _apply_lessons(result, lessons, lessons_dir,
+                          scope_result.files, change_text, max_chars)
