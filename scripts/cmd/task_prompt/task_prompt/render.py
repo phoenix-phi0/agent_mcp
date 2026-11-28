@@ -66,7 +66,8 @@ TEMPLATE_TEXTS: Dict[str, str] = {
     'pair_after_returns_only_bare': '变更后：签名沿用当前代码签名；若实现需要改参数，遇到就停下报告',
     'pair_after_ruling': '变更后（来自裁决）：',
     'pair_after_contract': '变更后（来自约定）：',
-    'pair_after_unknown': '变更后：目标签名未知：需求没有给出完整签名，遇到就停下报告，不要猜',
+    'pair_after_unknown': ('变更后：目标签名未知：需求没有给出新签名，按当前签名不变实现；'
+                           '只有不改签名就做不到需求时，才在 need_architect 里写明要怎么改、为什么'),
     'pair_after_unknown_line': '需求相关描述从第 {line} 行起',
     'pair_change': '需求在第 {line} 行明确了返回字段的变更（{op} {fields}）',
     'acceptance': (
@@ -92,7 +93,7 @@ TEMPLATE_TEXTS: Dict[str, str] = {
         '每个函数的输入、输出、异常、例子各有一个状态：\n'
         '- ' + STATE_EVIDENCE + '：需求、代码或约定里能找到这一项的依据\n'
         '- ' + STATE_NA + '：资料明确声明这一项不存在\n'
-        '- ' + STATE_UNKNOWN + '：资料没有说明，遇到就停下报告，不要猜'
+        '- ' + STATE_UNKNOWN + '：资料没有说明；需求也没提到的，照现有代码的行为来，确实影响实现时才在 need_architect 里写明'
     ),
     'states_line': '- {entity}：输入={input}；输出={output}；异常={exception}；例子={examples}',
     'drift': '## 约定与代码不一致',

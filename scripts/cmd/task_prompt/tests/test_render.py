@@ -269,8 +269,17 @@ def test_pair_returns_only_and_changes_not_duplicated():
 
 def test_pair_unknown():
     p = render_prompt(mk(pairs=[pair(kind="unknown", line=7)])).prompt
-    assert "目标签名未知：需求没有给出完整签名，遇到就停下报告，不要猜" in p
+    # 需求提到了符号但没给新签名：按当前签名不变实现，不叫工程师停下报告（实测这句让工程师每次都在 need_architect 里问「签名不变可以吗」）
+    assert "目标签名未知：需求没有给出新签名，按当前签名不变实现" in p
+    assert "停下报告" not in p.split("### ")[1].split("## ")[0]
     assert "需求相关描述从第 7 行起" in p
+
+
+def test_states_unknown_wording_not_stop():
+    from task_prompt.render import TEMPLATE_TEXTS
+    states = TEMPLATE_TEXTS["states"]
+    assert "未知：资料没有说明；需求也没提到的，照现有代码的行为来" in states
+    assert "停下报告" not in states
 
 
 def test_pair_ruling_and_contract_give_blocks_plus_changes():

@@ -325,7 +325,9 @@ def test_scenario_file_without_module(make_repo, capsys):
     r, _, _ = go(repo, "改 other", files='["tools/c.py"]', capsys=capsys)
     k = keys(r)
     assert k["module:tools/c.py"]["blocking"] is False and r["ready"] is True
-    assert "遇到就停下报告，不要猜" in r["prompt"]
+    # 非阻塞提示照样列在「未说明」里，措辞是仅供参考（不叫工程师停下）
+    line = next(l for l in r["prompt"].splitlines() if l.startswith("- module:tools/c.py："))
+    assert line.endswith("。仅供参考")
 
 
 # 8
