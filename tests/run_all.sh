@@ -261,6 +261,7 @@ run DSL整份重写 $PY tests/tools/test_dslagent_k84.py
 run 批量opencode $PY tests/tools/test_obatch.py
 run 批量codex   $PY tests/tools/test_cxbatch.py
 run 指令执行器 $PY tests/tools/test_cmd.py
+run 任务书机器人 $PY tests/tools/test_build_task_prompt.py
 run HTN诊断    $PY tests/tools/test_htn_diag.py
 run kfinish机器人 $PY tests/tools/test_kfinish.py
 run 批量goose   $PY tests/tools/test_gsbatch.py

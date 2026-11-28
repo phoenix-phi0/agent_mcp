@@ -250,6 +250,7 @@ class CommandTests(unittest.TestCase):
             'exp_cancel': {'run': 'demo-0001'},
             'exp_register': {'exp': 'demo', 'path': 'data/tmp/demo.py', 'result': 'data/tmp/result.json'},
             'count_lines': {},
+            'build_task_prompt': {'root': '/workspace/agent_mcp', 'files': '["tools/*.py"]', 'change_text': '改 login'},
             # 编排的机械命令（scripts/cmd/wf_tools.py，详测在 test_wf_tools.py）
             'check_evidence': {'dir': '/workspace/agent_mcp', 'record': '{"依据": []}'},
             'compare_failures': {'base': '[]', 'now': 'FAILED tests/a.py::t'},
@@ -656,6 +657,28 @@ class ScriptCountJsonTests(unittest.TestCase):
         self.assertIn('文件 1 个  行数 3', out)
         self.rejected('count_lines', {'path': '/etc'})
         self.rejected('count_lines', {'path': str(self.tmp), 'name': '*;ls'})
+
+    def test_build_task_prompt(self):
+        (self.tmp / 'tools').mkdir()
+        (self.tmp / 'tools' / 'a.py').write_text(
+            'def login(user, pw):\n    """Login."""\n    if not pw:\n        raise ValueError("pw")\n    return 1\n')
+        table = json.loads((cmd.ROOT / 'tools/cmd_table.json').read_text(encoding='utf-8'))
+        pattern = re.compile(r'/workspace/agent_mcp(?![\w-])')
+        for command in table['commands']:    # 测本测试所在仓库（工作树）的代码，不是主仓库的
+            command['steps'] = [pattern.sub(lambda _: str(cmd.ROOT), step) for step in command['steps']]
+            if 'cwd' in command:
+                command['cwd'] = pattern.sub(lambda _: str(cmd.ROOT), command['cwd'])
+        table_path = self.tmp / 'table.json'
+        table_path.write_text(json.dumps(table, ensure_ascii=False), encoding='utf-8')
+        os.environ['CMD_TABLE'] = str(table_path)    # tearDown 的 restore 会还原
+        args = {'root': str(self.tmp), 'files': '["tools/*.py"]', 'change_text': '改 login，签名: login(user, pw, timeout=5)'}
+        out = self.ok('build_task_prompt', args)
+        result = json.loads(out.strip().splitlines()[-1])
+        self.assertTrue(result['ok'], result)
+        self.assertIn('prompt', result)
+        self.rejected('build_task_prompt', dict(args, root='/etc'))
+        self.rejected('build_task_prompt', args, caller='small_model')
+        self.assertEqual(self.call('build_task_prompt', args, caller='workflow')['status'], 'ok')
 
 
 

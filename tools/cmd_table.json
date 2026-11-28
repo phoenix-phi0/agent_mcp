@@ -22,7 +22,8 @@
         "git_stage_mine",
         "wt_add",
         "dir_test",
-        "staged_test"
+        "staged_test",
+        "build_task_prompt"
       ]
     },
     "small_model": {
@@ -1328,6 +1329,64 @@
       ],
       "mode": "sync",
       "timeout": 120
+    },
+    {
+      "name": "build_task_prompt",
+      "level": "write",
+      "doc": "生成工程师任务书，只读，最后一行 JSON {ok, ready, prompt, missing, lint, drift, cut}",
+      "params": {
+        "root": {
+          "type": "path",
+          "required": true,
+          "roots": [
+            "/workspace"
+          ],
+          "glob": "*",
+          "deny": [
+            "*/.git/*",
+            "*/.config/*",
+            "*/.codex/*",
+            "*/.claude/*"
+          ]
+        },
+        "files": {
+          "type": "text",
+          "required": true,
+          "max_len": 4000
+        },
+        "change_text": {
+          "type": "text",
+          "required": true,
+          "max_len": 60000
+        },
+        "mode": {
+          "type": "enum",
+          "values": [
+            "first",
+            "rework"
+          ],
+          "default": "first"
+        },
+        "max_asserts": {
+          "type": "int",
+          "min": 1,
+          "max": 20,
+          "default": 3
+        },
+        "max_chars": {
+          "type": "int",
+          "min": 500,
+          "max": 100000,
+          "default": 6000
+        }
+      },
+      "cwd": "/workspace/agent_mcp",
+      "steps": [
+        "cd /workspace/agent_mcp/scripts/cmd/task_prompt && python3 -B -m task_prompt --root {root} --files {files} --change-text {change_text} --mode {mode} --max-asserts {max_asserts} --max-chars {max_chars}"
+      ],
+      "mode": "sync",
+      "timeout": 60,
+      "max_output": 25000
     }
   ],
   "common": {
