@@ -636,3 +636,79 @@ def test_full_missing_merge_blocking_wins():
     b = [MissingItem("k", "y", True)]
     assert [(m.reason, m.blocking) for m in pipeline._merge_missing(a, b)] == [("y", True)]
     assert [(m.reason, m.blocking) for m in pipeline._merge_missing(b, a)] == [("y", True)]
+
+
+# ---- 函数细节汇总不推高必写溢出阈值（直接检查结构化 missing 和 ready） ----
+
+# 有括号的签名让 input 有证据，所以这个夹具只剩 output/exception/examples 三项
+ASPECTS = ("output", "exception", "examples")
+FUNC_SUMMARY = ("- 另有 3 条函数细节（输入、输出、异常、例子）资料没写，"
+                "这是常态，明细只在结构化输出的 missing 字段，不用报告")
+
+
+def _min_budget(repo, names, text):
+    """不触发 required_overflow 的最小 max_chars（二分；溢出与否随预算单调）。"""
+    lo, hi = 0, 100000
+    assert "required_overflow" in keys(pipeline.run(repo, names, text, max_chars=lo))
+    assert "required_overflow" not in keys(pipeline.run(repo, names, text, max_chars=hi))
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if "required_overflow" in keys(pipeline.run(repo, names, text, max_chars=mid)):
+            lo = mid
+        else:
+            hi = mid
+    return hi
+
+
+@pytest.mark.parametrize("name", ["a.py", "a:b.py"])
+def test_func_summary_keeps_ready_and_missing_at_original_required_length(make_repo, name):
+    repo = make_repo({name: "def f(x):\n    return x\n"})
+    text = "改 f 的实现"
+    big = pipeline.run(repo, [name], text, max_chars=100000)
+    detail_keys = ["%s::f:%s" % (name, a) for a in ASPECTS]
+    assert [k for k in keys(big) if k.endswith(tuple(":" + a for a in ASPECTS))] == sorted(detail_keys)
+    assert big["ready"] is True and blocking_keys(big) == []
+    assert big["prompt"].count(FUNC_SUMMARY) == 1
+    assert not any(("- " + k + "：") in big["prompt"] for k in detail_keys)
+
+    t = _min_budget(repo, [name], text)
+    at = pipeline.run(repo, [name], text, max_chars=t)
+    # 汇总行还在；预算恰是“原必写内容”（不含汇总行）的长度
+    assert at["prompt"].count(FUNC_SUMMARY) == 1
+    # 这个夹具没有别的未说明项，去掉汇总行连同整个“未说明”节后，长度恰好等于预算
+    section = "## 未说明\n" + FUNC_SUMMARY + "\n\n"
+    assert section in at["prompt"]
+    assert len(at["prompt"].replace(section, "")) == t
+    # 结构化输出与大预算时一致：没有 required_overflow，ready 仍为 True
+    assert "required_overflow" not in keys(at)
+    assert at["missing"] == big["missing"]
+    assert at["ready"] is True
+    # 再少一个字符才是真溢出：多一条阻塞项、ready 变 False
+    below = pipeline.run(repo, [name], text, max_chars=t - 1)
+    assert blocking_keys(below) == ["required_overflow"]
+    assert below["ready"] is False
+
+
+# ---- 形似函数细节 key 的普通提示（ast:/file: 前缀）不被汇总 ----
+
+def test_func_summary_ignores_ast_and_file_notes_with_detail_like_key(make_repo):
+    repo = make_repo({"a.py": CODE})
+    names = ["notes::f:input"]
+    big = pipeline.run(repo, names, "改说明", max_chars=100000)
+    assert keys(big) == ["ast:notes::f:input", "file:notes::f:input"]
+    prompt = big["prompt"]
+    assert "- ast:notes::f:input：不是 Python 文件，未做 ast 扫描。仅供参考\n" in prompt
+    assert "- file:notes::f:input：文件不存在（可能是要新建的文件）。仅供参考\n" in prompt
+    assert "函数细节" not in prompt
+    assert big["cut"] == {} and big["ready"] is True
+
+    # 紧预算：两条提示被裁掉，计入“未说明提示” 2；不会冒出汇总行
+    two_lines = ("- ast:notes::f:input：不是 Python 文件，未做 ast 扫描。仅供参考\n"
+                 "- file:notes::f:input：文件不存在（可能是要新建的文件）。仅供参考\n")
+    tight = pipeline.run(repo, names, "改说明", max_chars=len(prompt) - len(two_lines))
+    assert tight["cut"] == {"未说明提示": 2}
+    assert "ast:notes::f:input" not in tight["prompt"]
+    assert "file:notes::f:input" not in tight["prompt"]
+    assert "函数细节" not in tight["prompt"]
+    assert tight["ready"] is True
+    assert len(tight["prompt"]) <= len(prompt) - len(two_lines)

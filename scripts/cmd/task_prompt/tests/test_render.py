@@ -326,7 +326,8 @@ def test_missing_and_drift_lines():
         ],
     )).prompt
     suffix = "。未说明：遇到就停下报告，不要猜"
-    i = [p.index(s) for s in ("- z：rz" + suffix, "- a：ra" + suffix, "- b：rb" + suffix)]
+    hint_suffix = "。仅供参考"
+    i = [p.index(s) for s in ("- z：rz" + suffix, "- a：ra" + hint_suffix, "- b：rb" + hint_suffix)]
     assert i == sorted(i)
     d1 = "- a.py::x：symbol_missing；约定 CONTRACT.json:1；代码 。需求没提到，遇到就停下报告，不要猜"
     d2 = "- a.py::y：signature_mismatch；约定 CONTRACT.json:2；代码 a.py:5。需求没提到，遇到就停下报告，不要猜"
@@ -498,7 +499,10 @@ def test_hint_prefix_with_summary(kind):
     full = render_prompt(mk(**{kind: items})).prompt
     all_lines = re.findall(HINT_RE, full)
     assert len(all_lines) == n
-    for drop in (2, 3, 5):
+    # 提示行改短后（非阻塞项改成“仅供参考”），摘要行相对更贵：
+    # missing 再用原来的 drop 会在 k=0 处断言失败，改用小一点的 drop。
+    drops = (2, 3, 5) if kind == "drift" else (1, 2, 3)
+    for drop in drops:
         budget = len(full) - drop * len(all_lines[0])
         res = render_prompt(mk(max_chars=budget, **{kind: items}))
         p = res.prompt
@@ -813,3 +817,181 @@ def test_partial_supersede_note_after_its_block_and_superseded_row_has_no_text()
     assert p.index(note) > p.index("裁决正文甲")
     assert "被取代的原文乙" not in p
     assert "- CONTRACT.json::n1（CONTRACT.json:4）已被需求取代，仅作历史引用，不是目标也不是验收条件" in p
+
+# ---- 未说明新措辞与函数细节汇总 ----
+
+def _func_detail_items():
+    return [
+        MissingItem("a.py::f:input", "input未知", False),
+        MissingItem("a.py::f:output", "output未知", False),
+        MissingItem("a.py::g:examples", "examples未知", False),
+    ]
+
+
+def _missing_section(prompt):
+    start = prompt.index("## 未说明\n")
+    end = prompt.find("\n## ", start + 1)
+    return prompt[start:end if end != -1 else len(prompt)]
+
+
+def test_blocking_keeps_old_wording_non_blocking_is_hint():
+    p = render_prompt(mk(missing=[
+        MissingItem("blk", "阻塞原因", True),
+        MissingItem("h1", "原因1", False),
+    ])).prompt
+    assert "- blk：阻塞原因。未说明：遇到就停下报告，不要猜" in p
+    assert "- h1：原因1。仅供参考" in p
+    assert "- h1：原因1。未说明：遇到就停下报告，不要猜" not in p
+
+
+def test_func_detail_items_collapsed_to_one_summary_line():
+    items = _func_detail_items()
+    p = render_prompt(mk(missing=items + [MissingItem("h1", "原因1", False)])).prompt
+    sec = _missing_section(p)
+    assert "- 另有 3 条函数细节（输入、输出、异常、例子）资料没写，这是常态，明细只在结构化输出的 missing 字段，不用报告" in sec
+    assert sec.count("- 另有 ") == 1
+    for m in items:
+        assert ("- " + m.key + "：") not in sec
+    assert "- h1：原因1。仅供参考" in sec
+
+
+def test_no_func_detail_items_no_summary_line():
+    p = render_prompt(mk(missing=[MissingItem("h1", "原因1", False)])).prompt
+    assert "另有 " not in p and "函数细节" not in p
+    p2 = render_prompt(mk(missing=[MissingItem("blk", "阻塞原因", True)])).prompt
+    assert "另有 " not in p2
+
+
+def test_func_summary_survives_tight_budget_and_not_counted():
+    n = 8
+    items = hint_missings(n) + _func_detail_items()
+    kw = dict(missing=[MissingItem("blk", "阻塞原因", True)] + items)
+    full = render_prompt(mk(**kw)).prompt
+    all_lines = re.findall(HINT_RE, full)
+    assert len(all_lines) == n
+    assert "另有 3 条函数细节" in full
+    for drop in (1, 2):
+        budget = len(full) - drop * len(all_lines[0])
+        res = render_prompt(mk(max_chars=budget, **kw))
+        p = res.prompt
+        assert res.required_overflow is False and len(p) <= budget
+        assert "另有 3 条函数细节" in p  # 汇总行是必写部分，不参与裁剪
+        kept = re.findall(HINT_RE, p)
+        k = len(kept)
+        assert kept == all_lines[:k] and 0 < k < n
+        m = SUMMARY_RE.search(p)
+        assert m and int(m.group(1)) == n - k  # 篇幅提示计数不含函数细节项
+        assert res.cut == {"未说明提示": n - k}
+        assert not any(("- " + it.key + "：") in p for it in _func_detail_items())
+    # 预算压到核心：汇总行还在，提示行全砍
+    core = core_of(**kw)
+    assert "另有 3 条函数细节" in core
+    assert re.findall(HINT_RE, core) == []
+    assert "条提示因篇幅未列出" not in core
+
+
+def test_render_leaves_structured_missing_unchanged():
+    items = [MissingItem("blk", "阻塞原因", True),
+             MissingItem("h1", "原因1", False)] + _func_detail_items()
+    before = [(m.key, m.reason, m.blocking) for m in items]
+    res = render_prompt(mk(missing=list(items)))
+    after = [(m.key, m.reason, m.blocking) for m in items]
+    assert before == after
+    assert res.cut == {}
+    sec = _missing_section(res.prompt)
+    assert "- blk：阻塞原因。未说明：遇到就停下报告，不要猜" in sec
+    assert "- h1：原因1。仅供参考" in sec
+    assert "另有 3 条函数细节" in sec
+
+
+# ---- 路径含冒号的函数细节、必写溢出判定 ----
+
+COLON_ASPECTS = ("input", "output", "exception", "examples")
+
+
+def _colon_func_items(path="a:b.py"):
+    return [MissingItem("%s::f:%s" % (path, a), "%s未知" % a, False) for a in COLON_ASPECTS]
+
+
+FUNC_SUMMARY_4 = ("- 另有 4 条函数细节（输入、输出、异常、例子）资料没写，"
+                  "这是常态，明细只在结构化输出的 missing 字段，不用报告")
+
+
+def test_colon_path_func_details_collapsed_into_one_summary_of_four():
+    items = _colon_func_items()
+    sec = _missing_section(render_prompt(mk(missing=items)).prompt)
+    assert FUNC_SUMMARY_4 in sec
+    assert sec.count("- 另有 ") == 1
+    for m in items:
+        assert ("- " + m.key + "：") not in sec
+    assert "仅供参考" not in sec  # 没有逐条显示的提示行
+
+
+def test_ast_and_file_notes_with_detail_like_key_are_listed_not_summarized():
+    # key 形如 <路径>::<符号>:input，但 reason 不是 reconcile 写的四类，只是普通提示
+    notes = [
+        MissingItem("ast:notes::f:input", "不是 Python 文件，未做 ast 扫描", False),
+        MissingItem("file:notes::f:input", "文件不存在（可能是要新建的文件）", False),
+    ]
+    sec = _missing_section(render_prompt(mk(missing=notes)).prompt)
+    for m in notes:
+        assert "- %s：%s。仅供参考" % (m.key, m.reason) in sec
+    assert "函数细节" not in sec
+    # 与四类真函数细节同在时，只汇总真的那四条（含冒号路径）
+    sec = _missing_section(render_prompt(mk(missing=notes + _colon_func_items())).prompt)
+    assert FUNC_SUMMARY_4 in sec
+    for m in notes:
+        assert "- %s：%s。仅供参考" % (m.key, m.reason) in sec
+
+
+def test_colon_path_does_not_swallow_other_missing_keys():
+    # after:/conflict:/module: 这类 key 即使路径含冒号，也不是函数细节，仍逐条列
+    others = [
+        MissingItem("after:a:b.py::f", "目标签名未知", False),
+        MissingItem("module:a:b.py", "文件不属于任何模块", False),
+        MissingItem("conflict:0:a:b.py::f:params", "冲突", False),
+    ]
+    sec = _missing_section(render_prompt(mk(missing=others + _colon_func_items())).prompt)
+    assert FUNC_SUMMARY_4 in sec
+    for m in others:
+        assert "- %s：%s。仅供参考" % (m.key, m.reason) in sec
+
+
+def test_colon_path_summary_survives_tight_budget_and_counts_only_hints():
+    n = 8
+    kw = dict(missing=[MissingItem("blk", "阻塞原因", True)]
+              + hint_missings(n) + _colon_func_items())
+    full = render_prompt(mk(**kw)).prompt
+    all_lines = re.findall(HINT_RE, full)
+    assert len(all_lines) == n and FUNC_SUMMARY_4 in full
+    for drop in (1, 2):
+        budget = len(full) - drop * len(all_lines[0])
+        res = render_prompt(mk(max_chars=budget, **kw))
+        p = res.prompt
+        assert res.required_overflow is False and len(p) <= budget
+        assert FUNC_SUMMARY_4 in p
+        k = len(re.findall(HINT_RE, p))
+        assert 0 < k < n
+        m = SUMMARY_RE.search(p)
+        assert m and int(m.group(1)) == n - k
+        assert res.cut == {"未说明提示": n - k}
+        assert "a:b.py::f:" not in p
+    core = core_of(**kw)
+    assert FUNC_SUMMARY_4 in core and re.findall(HINT_RE, core) == []
+
+
+def test_func_summary_does_not_raise_required_overflow_threshold():
+    blk = [MissingItem("blk", "阻塞原因", True)]
+    base = render_prompt(mk(missing=blk)).prompt  # 无函数细节：核心就是原必写内容
+    t = len(base)
+    items = blk + _colon_func_items() + [MissingItem("a.py::g:input", "input未知", False)]
+    # 预算恰等于原必写内容长度：不算必写溢出，汇总行仍保留，提示行全砍
+    res = render_prompt(mk(missing=items + hint_missings(3), max_chars=t))
+    assert res.required_overflow is False
+    assert "- 另有 5 条函数细节" in res.prompt
+    assert re.findall(HINT_RE, res.prompt) == []
+    assert res.cut == {"未说明提示": 3}
+    # 少一个字符才是真溢出
+    res2 = render_prompt(mk(missing=items, max_chars=t - 1))
+    assert res2.required_overflow is True
+    assert "- 另有 5 条函数细节" in res2.prompt

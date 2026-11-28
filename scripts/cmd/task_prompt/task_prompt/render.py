@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -80,6 +81,11 @@ TEMPLATE_TEXTS: Dict[str, str] = {
     'acceptance_superseded': '- {entity}（{src}）已被需求取代，仅作历史引用，不是目标也不是验收条件',
     'missing': '## 未说明',
     'missing_line': '- {key}：{reason}。未说明：遇到就停下报告，不要猜',
+    'missing_hint_line': '- {key}：{reason}。仅供参考',
+    'missing_func_summary': (
+        '- 另有 {count} 条函数细节（输入、输出、异常、例子）资料没写，'
+        '这是常态，明细只在结构化输出的 missing 字段，不用报告'
+    ),
     'summary': '有 {count} 条提示因篇幅未列出，明细在结构化输出的 missing 和 drift 字段',
     'states': (
         '## 三态\n'
@@ -191,10 +197,42 @@ def _blocking_missing_lines(inp: RenderInput) -> List[str]:
     ]
 
 
+# reconcile._aspects 产生的函数细节 missing 的 key 的确切格式（见 reconcile.py）：
+# `<路径>::<符号>:<input|output|exception|examples>`，blocking 恒为 False。
+# 其它 missing 的 key（after:…、conflict:…、module:…、ambiguous:… 等）不会匹配。
+# 路径部分允许含冒号（如 a:b.py），符号部分不含冒号。
+_FUNC_DETAIL_RE = re.compile(r'^.+::[^:]+:(?P<dim>input|output|exception|examples)$')
+# reconcile._aspects 对四个维度写入的 reason 的确切文字。key 形似但 reason 不在其中
+# （如 ast:notes::f:input、file:notes::f:input 这类普通提示）不算函数细节。
+_FUNC_DETAIL_REASONS = {
+    'input': ('input未知', 'input证据矛盾'),
+    'output': ('output未知', 'output证据矛盾'),
+    'exception': ('exception未知', '未见直接 raise（不等于不抛异常）', 'exception证据矛盾'),
+    'examples': ('examples未知', 'examples证据矛盾'),
+}
+
+
+def _is_func_detail(missing: MissingItem) -> bool:
+    if missing.blocking:
+        return False
+    m = _FUNC_DETAIL_RE.match(missing.key)
+    return m is not None and missing.reason in _FUNC_DETAIL_REASONS[m.group('dim')]
+
+
+def _func_detail_summary_line(inp: RenderInput) -> Optional[str]:
+    """函数细节类非阻塞 missing 不逐条列，只留一行汇总（必写，不参与篇幅裁剪）。"""
+    n = sum(1 for m in inp.missing if _is_func_detail(m))
+    if n == 0:
+        return None
+    return _t('missing_func_summary', count=n)
+
+
 def _hint_missing_lines(inp: RenderInput) -> List[str]:
     return [
-        _t('missing_line', key=m.key, reason=m.reason)
-        for m in sorted((m for m in inp.missing if not m.blocking), key=lambda m: m.key)
+        _t('missing_hint_line', key=m.key, reason=m.reason)
+        for m in sorted((m for m in inp.missing
+                         if not m.blocking and not _is_func_detail(m)),
+                        key=lambda m: m.key)
     ]
 
 
@@ -270,6 +308,7 @@ def _assemble(
     hint_missing_lines: Sequence[str],
     summary_line: Optional[str],
     optional_groups: Sequence[Tuple[str, Sequence[str]]],
+    func_summary_on: bool = True,
 ) -> str:
     sections: List[str] = []
     sections.append(_t('title') + '\n\n' + _t('global') + '\n')
@@ -279,6 +318,9 @@ def _assemble(
         sections.append(scope)
     sections.append(_acceptance_section(inp))
     missing_lines = _blocking_missing_lines(inp) + list(hint_missing_lines)
+    func_summary = _func_detail_summary_line(inp) if func_summary_on else None
+    if func_summary:
+        missing_lines.append(func_summary)
     if summary_line:
         missing_lines.append(summary_line)
     if missing_lines:
@@ -333,7 +375,9 @@ def render_prompt(inp: RenderInput) -> RenderResult:
         return {c: raw[c] for c in order if raw.get(c, 0) > 0}
 
     core = _assemble(inp, [], [], None, [])
-    if len(core) > limit:
+    # 必写溢出按“不含函数细节汇总行”的核心判定：汇总行是常态提示，不能推高阈值、
+    # 让原本放得下必写内容的预算变成 required_overflow；汇总行始终保留。
+    if len(_assemble(inp, [], [], None, [], func_summary_on=False)) > limit:
         return RenderResult(prompt=core, cut=counts(nd, nm, items),
                             required_overflow=True, authored=authored)
 

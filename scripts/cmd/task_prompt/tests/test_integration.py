@@ -624,16 +624,36 @@ def _chunk(prompt, heading):
 
 
 def _strip_to_core(prompt):
-    """去掉资料、drift 节和未说明节（本夹具没有阻塞项，核心里没有未说明节）。"""
-    drop = ("## 资料", "## 约定与代码不一致", "## 未说明")
-    return "".join(c for c in _chunks(prompt) if not c.startswith(tuple(h + "\n" for h in drop)))
+    """去掉资料、drift 节和未说明节里的可裁剪提示行；核心里只留函数细节汇总行。
+
+    本夹具没有阻塞项，核心的未说明节里只有汇总行（必写，不参与裁剪）。
+    """
+    drop = ("## 资料", "## 约定与代码不一致")
+    out = []
+    for c in _chunks(prompt):
+        if c.startswith(tuple(h + "\n" for h in drop)):
+            continue
+        if c.startswith("## 未说明\n"):
+            kept = [l for l in c.splitlines()
+                    if l.startswith("- 另有 ") or l.endswith("。未说明：遇到就停下报告，不要猜")]
+            if not kept:
+                continue
+            c = "## 未说明\n" + "".join(l + "\n" for l in kept) + "\n"
+        out.append(c)
+    return "".join(out)
 
 
 def _hint_lines(prompt):
     drift = [l for l in _chunk(prompt, "## 约定与代码不一致").splitlines() if l.startswith("- ")]
-    miss = [l for l in _chunk(prompt, "## 未说明").splitlines() if l.startswith("- ")]
+    miss = [l for l in _chunk(prompt, "## 未说明").splitlines()
+            if l.startswith("- ") and not l.startswith("- 另有 ")]
     summ = [l for l in _chunk(prompt, "## 未说明").splitlines() if l.startswith("有 ")]
     return drift, miss, summ
+
+
+def _func_summary_lines(prompt):
+    """函数细节汇总行：必写、属于核心，不参与提示行裁剪，不计入 miss。"""
+    return [l for l in _chunk(prompt, "## 未说明").splitlines() if l.startswith("- 另有 ")]
 
 
 def _opt_blocks(prompt):
@@ -665,9 +685,14 @@ def _check_budget_steps(make_repo, capsys):
     f_opt = _opt_blocks(fp)
     f_cat = _per_cat(f_opt)
     nd, nm = len(f_drift), len(f_miss)
-    assert nd == 12 and nm >= 10 and not f_summ, (nd, nm)
-    # 夹具要有三态未知项，且都是不相关的非阻塞提示
-    assert any(l.startswith("- tools/a.py::f0:output") for l in f_miss)
+    assert nd == 12 and nm == 11 and not f_summ, (nd, nm)
+    # 夹具要有三态未知项：函数细节项不再逐条列，只留一行汇总（N=3）；
+    # 其余非阻塞提示（after/module）仍逐条列，措辞是“仅供参考”。
+    assert _func_summary_lines(fp) == [
+        render.TEMPLATE_TEXTS["missing_func_summary"].format(count=3)]
+    assert not any(l.startswith("- tools/a.py::f") for l in f_miss)
+    assert any(l.startswith("- after:tools/a.py::f0") and l.endswith("。仅供参考")
+               for l in f_miss)
     assert any(l.startswith("- module:tools/c0.py") for l in f_miss)
     assert all(v > 0 for v in f_cat.values()), f_cat
     # 每函数例子最多 max_asserts 条；多出来的例子不算 cut
