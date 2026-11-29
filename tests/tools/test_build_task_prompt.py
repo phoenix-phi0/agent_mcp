@@ -107,11 +107,22 @@ class BuildTaskPromptTests(unittest.TestCase):
         self.assertIn('### submit_required_fields', res['prompt'])
         self.assertIn('## 通用经验（来自经验库，供参考）', res['prompt'])
 
-    def test_h_lessons_active_empty(self):
+    def test_h_lessons_active_only_active(self):
+        """active 只带真实经验库里 status=active 的条目；all 是它的超集。不写死哪些条目生效，库改了也照样成立。"""
+        status = {}
+        for p in (ROOT / 'workflow_demo/prompts/entries').glob('*.md'):
+            meta = json.loads(p.read_text(encoding='utf-8').split('\n', 1)[0])
+            status[meta['id']] = meta['status']
         res, _ = self.result(self.args(lessons='active'))
-        self.assertEqual(res['lessons'], [])
-        res_off, _ = self.result(self.args())
-        self.assertEqual(res['prompt'], res_off['prompt'])
+        self.assertTrue(all(status.get(i) == 'active' for i in res['lessons']), res['lessons'])
+        res_all, _ = self.result(self.args(lessons='all'))
+        self.assertTrue(set(res['lessons']) <= set(res_all['lessons']), (res['lessons'], res_all['lessons']))
+        if status.get('submit_required_fields') == 'active':
+            # 通用条目（applies_to 为空）生效后，任何任务都会带上
+            self.assertIn('submit_required_fields', res['lessons'])
+        if not res['lessons']:
+            res_off, _ = self.result(self.args())
+            self.assertEqual(res['prompt'], res_off['prompt'])
 
     def test_i_lessons_bad_rejected(self):
         out = self.call(self.args(lessons='bad'))

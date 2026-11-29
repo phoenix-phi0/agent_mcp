@@ -17,7 +17,9 @@
 
 ## 说明
 
-- 以上 10 条的 status 都是 draft，需要人过目后把条目第一行的 `"status"` 改成 `"active"` 才生效；draft 条目不应被 build_task_prompt 追加进任务书。
+- 条目第一行的 `"status"`：`active` 生效（build_task_prompt `--lessons active` 时追加），`draft` 只在 `--lessons all`（实验用）时追加，`retired` 永远不用。
+- 现在生效的 5 条：ambiguity_to_need_architect、return_shape_whole_dict_compare、keep_old_behavior_regression、submit_required_fields（第三、四轮对比实验 fact / exp 两组：返工 2 对 0、一次通过 10/12 对 12/12，h2、h3 的歧义按条目写法提进 need_architect）；pytest_run_entry_when_script_denied 改成通用条目（第四轮 h5 两组第一次改代码就被沙箱拦住，按任务描述猜不出来，所以每份任务书都带）。其余 5 条仍是 draft。
+- 命中规则（applies_to）已在 17f2632 收紧：去掉宽路径和常见词，每个任务一般命中 2–3 条；表里「applies_to 摘要」一列是收紧前的写法，以条目文件第一行为准。
 - 出处的写法是「运行文件名#步号 步骤名」，运行文件在 `workflow_demo/runs/` 下，步号是运行记录里该步的 `step` 值。
 - 只有一处出处的条目（wf_condition_var_braces）和只在一次运行里出现的条目（write_after_all_checks、sandbox_blocked_copy、submit_required_fields 的两步在同一次运行）证据较薄，过目时请重点看。
 - 没有收进来的候选：流程侧的问题（工程师已写 need_architect 但验收仍判需修改、把返工烧完）不是工程师能避开的，没有写成经验条目。
