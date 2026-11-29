@@ -3,7 +3,7 @@
 # allow 是允许改的文件（JSON 列表，可以写 tools/*.py 这样的通配）；test 是 tests/ 下的一个测试；checklist 是验收清单。
 # 启动：workflow.start(workflow_demo, entry=run_code_accept.zs, mode=auto, vars={"task": "...", "allow": "[\"tools/x.py\"]", "test": "tests/tools/test_x.py", "checklist": "...", "wt": "agent_mcp_x"})
 # 参数：task? repo? allow? test? checklist? wt? wt_root? engineer? acceptor? brief? lessons?
-# brief：开 / 关，默认 关；开 = 改代码前先跑 build_task_prompt 生成任务书，指令成功且 ready 为真时附给工程师。
+# brief：开 / 关，默认 开；开 = 改代码前先跑 build_task_prompt 生成任务书，指令成功且 ready 为真时附给工程师。要原版改代码（不附任务书）就传 brief=关。
 #   指令参数会被命令表拒掉的（task 超过 60000 字、allow 超过 3900 字——传给命令时 JSON 列表逗号后会多一个空格，上限 4000——或含 NUL）在这里先把 brief 降成 关，直接走原版改代码：
 #   引擎里命令被拒算节点出错、流程停在生成任务书那一步，.wf 里接不住，所以要在进流程之前判。
 用包 workflow
@@ -19,7 +19,7 @@
 设 project = {wt}
 设 engineer = {engineer 或 REPO_ENGINEER}
 设 acceptor = {acceptor 或 ACCEPTOR}
-设 brief = {brief 或 关}
+设 brief = {brief 或 开}
 如果 {brief} == 开
     设 brief_bad_task = 匹配 {task} (?s)^.{60001}|\x00
     设 brief_bad_allow = 匹配 {allow} (?s)^.{3901}|\x00
@@ -27,8 +27,9 @@
         设 brief = 关
     结束
 结束
-# lessons：off / active / all，默认 off；brief=开 时传给 build_task_prompt。别的值命令表会拒（引擎里算节点出错），这里先降成 off
-设 lessons_in = {lessons 或 off}
+# lessons：off / active / all，默认 active（只带经验库里生效的条目）；brief=开 时传给 build_task_prompt；all 连草稿也带（实验用）。
+# 别的值命令表会拒（引擎里算节点出错），这里先降成 off
+设 lessons_in = {lessons 或 active}
 设 lessons = off
 设 lessons_ok = 匹配 {lessons_in} ^(off|active|all)$
 如果 {lessons_ok.matched} == 是

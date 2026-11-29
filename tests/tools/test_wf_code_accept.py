@@ -75,7 +75,8 @@ def start(demo, repo, client, wt='wt1', **extra):
     return wc.start(demo, entry='run_code_accept.zs', mode='auto', wait=True, client=client,
                     vars={'task': '把 v.txt 改成「1 改过」', 'repo': str(repo), 'allow': '["v.txt"]', 'test': TEST,
                           'checklist': '1 v.txt 第一行是「1 改过」', 'wt': wt, 'wt_root': str(demo / 'work'),
-                          'engineer': 'ENGINEER', **extra})
+                          'engineer': 'ENGINEER', 'brief': '关', **extra})
+    # 入口默认 brief=开；老场景按「不跑任务书」写死了步骤顺序，这里显式传 关。默认值本身由场景 4c 核对
 
 
 def add_lib(repo):
@@ -200,8 +201,8 @@ def run():
               '返工提示词里没有任务书，任务文字是验收给的 task')
         check(sum(BRIEF in x['prompt'] for x in c.calls) == 1, '整个流程只有一次附任务书')
         check([(e['target'], e['count']) for e in t['events'] if e['type'] == 'jump'] == [('c', 1)], '返工照旧跳回 c 一次')
-        check(bp['result']['args'].get('lessons') == 'off' and 'lessons' not in bp['result']['data']
-              and '通用经验（来自经验库' not in p0, '不传 lessons：给命令传 off，任务书不带经验库条目')
+        check(bp['result']['args'].get('lessons') == 'active' and isinstance(bp['result']['data'].get('lessons'), list),
+              f'不传 lessons：默认给命令传 active（{bp["result"]["args"].get("lessons")}）')
 
         # 4b. brief=开、lessons=all：任务书末尾带上经验库条目（真实库里 applies_to 为空的 submit_required_fields 总会命中）；
         #     lessons 是不认识的值：入口降成 off，不会被命令表拒掉
@@ -224,6 +225,28 @@ def run():
                       'lessons=all：任务书末尾追加了经验库条目，工程师第一次的提示词里看得到')
             else:
                 check(LESSONS not in p0 and 'lessons' not in bp['result']['data'], 'lessons 是不认识的值：按 off，任务书不带经验')
+
+        # 4c. brief、lessons 都不传：入口默认 brief=开、lessons=active——跑生成任务书，只带经验库里 status=active 的条目
+        status = {}
+        for p in (ROOT / 'workflow_demo/prompts/entries').glob('*.md'):
+            meta = json.loads(p.read_text(encoding='utf-8').split('\n', 1)[0])
+            status[meta['id']] = meta['status']
+        repo, demo = setup(tmp / 'd_default')
+        add_lib(repo)
+        wt = demo / 'work/wt1'
+        c = Client([impl('改 v.txt'), accept('通过')], {0: lambda: (wt / 'v.txt').write_text('1 改过\n', encoding='utf-8')})
+        s = wc.start(demo, entry='run_code_accept.zs', mode='auto', wait=True, client=c,
+                     vars={'task': task, 'repo': str(repo), 'allow': '["v.txt","lib.py"]', 'test': TEST,
+                           'checklist': '1 v.txt 第一行是「1 改过」', 'wt': 'wt1', 'wt_root': str(demo / 'work'),
+                           'engineer': 'ENGINEER'})
+        names = [x['name'] for x in s['steps']]
+        bp = next(e for e in trace(s)['events'] if e['type'] == 'task' and e.get('name') == '生成任务书' and e.get('status') == 'ok')
+        used = bp['result']['data']['lessons']
+        check(names[2:4] == ['生成任务书', '改代码'] and bp['result']['args']['lessons'] == 'active'
+              and s['status'] == 'waiting' and s['pending']['name'] == '暂存',
+              f'都不传：默认跑生成任务书、lessons=active，走到暂存（{names[:4]} {bp["result"]["args"].get("lessons")} {s.get("error")}）')
+        check(used and all(status.get(i) == 'active' for i in used) and BRIEF in c.calls[0]['prompt'] and LESSONS in c.calls[0]['prompt'],
+              f'默认只带生效的经验条目，工程师第一次的提示词里有任务书和经验（{used}）')
 
         # 5. brief=开 但任务书 ready=false（files 越界）：改代码的提示词不带任务书，流程照常往下走
         repo, demo = setup(tmp / 'e')
