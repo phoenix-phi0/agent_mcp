@@ -26,7 +26,10 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 TMP = Path(tempfile.mkdtemp(prefix="agbatch_"))
-LOG = TMP / "calls.jsonl"
+# agy 经 Landlock 写沙箱起（tools/agy_sandbox.py）：状态父目录放在 TMP 外（不能和 cwd=TMP 互相包含）。
+# 假 agy 只能写自己槽位的状态根，调用记录写在 $HOME/.gemini/antigravity-cli/calls.jsonl，calls() 汇总所有槽位
+SBX = Path(tempfile.mkdtemp(prefix="agbatch_sbx_"))
+os.environ["AGY_SANDBOX_DIR"] = str(SBX)
 
 FAKE = f"""#!{sys.executable}
 import json, os, sys, time, uuid
@@ -48,7 +51,8 @@ if sfile:
     with open(sfile, encoding="utf-8") as f:
         settings = json.load(f)
 t0 = time.time()
-with open({str(LOG)!r}, "a", encoding="utf-8") as f:
+with open(os.path.join(os.environ["HOME"], ".gemini", "antigravity-cli", "calls.jsonl"), "a",
+          encoding="utf-8") as f:
     f.write(json.dumps({{"prompt": prompt, "conv": conv, "argv": a, "cwd": os.getcwd(),
                          "settings": settings, "stdin_tty": os.isatty(0),
                          "t0": t0}}, ensure_ascii=False) + "\\n")
@@ -118,6 +122,7 @@ def _cleanup():
             except OSError:
                 pass
     shutil.rmtree(TMP, ignore_errors=True)
+    shutil.rmtree(SBX, ignore_errors=True)
 
 
 atexit.register(_cleanup)
@@ -142,9 +147,20 @@ def check(cond, msg, extra=""):
         print("  ✗ " + msg + (f"：{extra}" if extra else ""))
 
 
+def _logs():
+    return list(SBX.glob("slot-*/home/.gemini/antigravity-cli/calls.jsonl"))
+
+
+def clear_log():
+    for f in _logs():
+        f.unlink(missing_ok=True)
+
+
 def calls():
-    return [json.loads(l) for l in LOG.read_text(encoding="utf-8").splitlines()] \
-        if LOG.exists() else []
+    out = []
+    for f in _logs():
+        out += [json.loads(l) for l in f.read_text(encoding="utf-8").splitlines() if l.strip()]
+    return sorted(out, key=lambda c: c["t0"])
 
 
 def raises(fn, *a, **k):
@@ -160,7 +176,7 @@ def arg(c, k):
 
 
 def run(tasks, **k):
-    LOG.unlink(missing_ok=True)
+    clear_log()
     k.setdefault("cwd", str(TMP))
     j = agbatch.submit(tasks, **k)
     d = agbatch.wait(j["job_id"], timeout=40, every=0.2)
@@ -282,7 +298,7 @@ def main():
           "有 preamble 时不以 - 开头，照常 -p <文本>")
 
     print("默认 cwd：任务目录下的空目录")
-    LOG.unlink(missing_ok=True)
+    clear_log()
     j = agbatch.submit(["x"])
     agbatch.wait(j["job_id"], timeout=30, every=0.2)
     c = calls()[0]
@@ -374,7 +390,7 @@ def main():
           "假 agy 进程已被杀掉")
 
     print("取消")
-    LOG.unlink(missing_ok=True)
+    clear_log()
     j = agbatch.submit(["SLEEP 一", "SLEEP 二"], cwd=str(TMP), concurrency=2)
     for _ in range(80):
         if agbatch.status(j["job_id"])["tasks"][0]["status"] == "running" and len(calls()) >= 2:
@@ -402,11 +418,15 @@ def main():
     print("acceptEdits 的写范围：逐项 deny 祖先目录里的其他项")
     base = TMP / "scope"
     wcwd = base / "mid" / "work"
-    (wcwd / ".git").mkdir(parents=True)
+    # 真 .git 目录在写沙箱下会被拒（sandbox_init_failed），这里用 separate-git-dir 的指针文件
+    wcwd.mkdir(parents=True)
+    (wcwd / ".git").write_text(f"gitdir: {base / 'gitdir'}\n")
     (base / "other_dir").mkdir()
     (base / "other.txt").write_text("x")
     (base / "mid" / "sib.txt").write_text("x")
     d, cs = run(["写点东西"], cwd=str(wcwd), permission_mode="acceptEdits")
+    check(d["tasks"][0]["status"] == "done" and len(cs) == 1, "cwd/.git 是指针文件：acceptEdits 照常跑",
+          d["tasks"][0].get("error"))
     perms = (cs[0]["settings"] or {}).get("permissions") or {}
     dn = perms.get("deny", [])
     check(f"write_file({base / 'other.txt'})" in dn and f"write_file({base / 'other_dir'})" in dn
@@ -463,7 +483,7 @@ def main():
     bcwd.mkdir(parents=True)
     for i in range(650):
         (big / f"f{i:03d}").write_text("")
-    LOG.unlink(missing_ok=True)
+    clear_log()
     jb = agbatch.submit(["写点东西"], cwd=str(bcwd), permission_mode="acceptEdits")
     check(any(w.startswith(agbatch.SCOPE_WARN) and str(big) in w for w in jb["warnings"]),
           "超上限：submit 返回的 warnings 里写了哪个目录没 deny 完", jb["warnings"])

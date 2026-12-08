@@ -51,6 +51,15 @@ JOBS/<job_id>/job.json。
 - bypassPermissions / danger-full-access / full-auto /
   dangerously-skip-permissions 不收，永远不传 --dangerously-skip-permissions。
 
+## 写沙箱（tools/agy_sandbox.py，Landlock）
+
+agy 一律经 agy_sandbox.build 启动：HOME 换成槽位假 HOME（真实 ~/.cache/agy_sandbox/slot-N/home），
+Landlock 只放行假 HOME 的 .gemini/antigravity-cli、.gemini/config、单任务临时目录，acceptEdits 再加 cwd。
+令牌等原件是只读软链。沙箱没装上（槽位拿不到、状态根不合格、Landlock 不可用、放行路径不存在）
+→ status=sandbox_init_failed，不重试、不降级。acceptEdits 时 cwd 里是真 .git 目录会被拒
+（改用 git worktree / --separate-git-dir）。跑完审计原件和 cwd 祖先目录，有变化任务记 error。
+下面 --settings 的 deny 规则保留为工具层软限制。
+
 ## 用法
 
     from tools import agbatch
@@ -74,6 +83,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
+from . import agy_sandbox
 from .cbatch import _child_env, _now, _pid_alive, _settle
 from .cxbatch import _WANTS_WRITE, _mask
 from .zcode_tool import UnsafeWorkdirError, check_workdir
@@ -128,9 +138,9 @@ PREAMBLE = """这是批量任务里的一条，没有人在旁边看着，也没
 
 1. 同一件事失败两次就停下来报告：失败在哪一步、报的什么错、本来想做什么。
 2. 单条任务有时间上限（{timeout} 秒），超时会被直接杀掉。输出很长时先停下来说明。
-3. 没让你改文件的任务就别改，只报告。默认是只读：写文件会被权限规则拒绝；要改
-   文件，调用方得传 permission_mode=acceptEdits（写范围是工作目录，靠 deny 工作目录
-   以外的项来限制，不是绝对的）。
+3. 没让你改文件的任务就别改，只报告。默认是只读：写文件会被拒绝；要改文件，
+   调用方得传 permission_mode=acceptEdits（只能写工作目录，系统级沙箱会拒掉工作
+   目录以外的写入）。
 4. 没有人能批准。shell 命令默认全部被拒，被拒了就换不用命令的办法或直接说明，
    不要换个说法反复重试。
 5. 最后一段回复就是这条任务的结果，写清楚结论。"""
@@ -354,11 +364,13 @@ def _agy_exe():
 
 
 def _version() -> str:
+    # 也在沙箱槽位里起：agy 每次启动都想原地写令牌，不经沙箱会改到真实 ~/.gemini（审计也会误报）
     try:
-        p = subprocess.run([AGY_BIN, "--version"], capture_output=True, text=True,
-                           timeout=5, stdin=subprocess.DEVNULL, env=_child_env())
+        p = agy_sandbox.run_readonly([AGY_BIN, "--version"], timeout=5, base_env=_child_env())
         return (p.stdout or p.stderr).strip().splitlines()[0][:80] if (p.stdout or p.stderr).strip() \
             else f"读不到（退出码 {p.returncode}）"
+    except agy_sandbox.SandboxInitError as e:
+        return f"读不到（沙箱起不来：{str(e)[:120]}）"
     except (OSError, subprocess.SubprocessError) as e:
         return f"读不到（{type(e).__name__}）"
 
@@ -366,9 +378,8 @@ def _version() -> str:
 def _models():
     """`agy models` 的 slug 列表；读不到返回 None。"""
     try:
-        p = subprocess.run([AGY_BIN, "models"], capture_output=True, text=True,
-                           timeout=10, stdin=subprocess.DEVNULL, env=_child_env())
-    except (OSError, subprocess.SubprocessError):
+        p = agy_sandbox.run_readonly([AGY_BIN, "models"], timeout=10, base_env=_child_env())
+    except (OSError, subprocess.SubprocessError, agy_sandbox.SandboxInitError):
         return None
     if p.returncode != 0:
         return None
@@ -475,6 +486,10 @@ def submit(tasks, name: str = "", model: str = None, cwd: str = None,
             cwd = check_workdir(cwd)
         except UnsafeWorkdirError as e:
             raise AGBatchError(f"cwd 不能用：{e}") from None
+        g = Path(cwd) / ".git"
+        if perm == "acceptEdits" and g.is_dir() and not g.is_symlink():
+            warnings.append(f"cwd 里是真 .git 目录（{g}）：acceptEdits 会被写沙箱拒绝启动（sandbox_init_failed），"
+                            "改用 git worktree 或 --separate-git-dir 让 cwd/.git 只是指针文件")
 
     now = datetime.now()
     job_id = now.strftime("%Y%m%d-%H%M%S-") + f"{now.microsecond // 1000:03d}" \
@@ -625,7 +640,19 @@ def describe() -> str:
         lines.append(f"  {j['id']}  {j['status']:10} {j['progress']:6} {j['name'][:30]}")
     lines += [
         "",
-        "权限（每条任务各自的 --settings 文件 task_<n>.settings.json，不改 ~/.gemini）：",
+        "写沙箱（硬边界，tools/agy_sandbox.py + landlock_exec，子进程继承、撤不掉）：",
+        f"  agy 的 HOME 换成槽位假 HOME（{agy_sandbox.state_parent()}/slot-N/home，{agy_sandbox.slot_count()} 个槽位"
+        "长期复用；独立任务拿空闲槽位，share 续接回原槽位）；可写的只有假 HOME 的 .gemini/antigravity-cli、",
+        "  .gemini/config 和单任务临时目录（TMPDIR / PIP_CACHE_DIR / XDG_CACHE_HOME 指向它），acceptEdits 再加 cwd。",
+        "  令牌、installation_id、builtin、jetski_state.pbtxt 是指向真实 ~/.gemini 的只读软链，不拷贝。",
+        "  放行命令时另加 /dev/ptmx、/dev/pts（建终端用）。沙箱会话和你交互式 agy 的会话互不可见。",
+        "  沙箱没装上 → status=sandbox_init_failed，不重试、不降到弱权限。",
+        "  acceptEdits：cwd 里是真 .git 目录会被拒（Landlock 没法放行 cwd 又单独排除 .git）——用 git worktree，",
+        "    或 git init --separate-git-dir=<cwd 外的目录>，让 cwd/.git 只是指针文件；指针跑前跑后都核对。",
+        "  跑完（成功 / 失败 / 超时）审计：真实 ~/.gemini 原件哈希和修改时间、cwd 祖先目录、.git 指针；有变化记 error。",
+        "  堵不住：chmod/chown 等元数据修改、经本机服务代写、读（不限制）、放行 /dev/pts 后写别的终端。",
+        "",
+        "权限（工具层软限制，每条任务各自的 --settings 文件 task_<n>.settings.json，不改 ~/.gemini）：",
         "  总是 deny：sudo、rm -rf、curl、wget；写 .git/ ~/.ssh ~/.gemini ~/.codex ~/.claude ~/.config；"
         "读 ~/.ssh ~/.config/agent_mcp",
         "  不传 / readonly   再 deny write_file(*)（实测 write_file / edit_file 都被拦）",
@@ -638,7 +665,8 @@ def describe() -> str:
         "    这一级会超上限，别的任务目录就有一部分没 deny；~ 下的项也算在内。在意的话传自己的 cwd，",
         "    或清理旧任务目录。",
         "    局限：settings 生成之后才新建的文件不在 deny 范围内（2026-12-08 真跑：在 cwd 上一级新建文件能写成功，",
-        "    write_file 规则又不认通配 / regex，补不上）；放行能写文件的命令（python、sh 等）就拦不住。",
+        "    write_file 规则又不认通配 / regex，补不上）；放行能写文件的命令（python、sh 等）也拦不住——",
+        "    这两类现在由上面的 Landlock 写沙箱兜住。",
         "  shell 命令默认全拒（无头模式没法批准，会自动拒绝：退出码 0 但 response 可能为空）；",
         "    要放命令用 allowed_commands=[\"ls\", \"git status\"]，每项变成 command(<项>)，前缀匹配。",
         "    放进来的命令自己能写文件的话 settings 拦不住，readonly 下别放 python / sh 之类。",
@@ -754,9 +782,40 @@ def _run_one(d: dict, t: dict, resume: str = None, n: int = 1) -> None:
             except OSError:
                 pass
 
+    # 写沙箱：假 HOME 槽位 + Landlock（tools/agy_sandbox.py）。续接（share 模式的 --conversation）回到原槽位
+    sb_mode = "workspace-write" if o["permission_mode"] == "acceptEdits" else "read-only"
+    try:
+        slot = agy_sandbox.acquire(resume)
+    except agy_sandbox.SandboxInitError as e:
+        t.update(status="sandbox_init_failed", error=f"沙箱起不来（不重试、不降级）：{_mask(str(e))}", seconds=0)
+        return
+    t["sandbox"] = {"mode": sb_mode, "slot": slot.name}
+    # 审计跳过任务目录和 JOBS：执行器自己在里面写 job.json / pid / 日志
+    before = agy_sandbox.snapshot(d["cwd"], skip_ancestors=(jd, JOBS))
+    try:
+        _run_sandboxed(d, t, n, cmd, slot, sb_mode, keep)
+    finally:
+        try:
+            problems = agy_sandbox.audit(before)
+        finally:
+            slot.release()
+        if problems:
+            t["audit"] = problems
+            t.update(status="error", error="沙箱审计发现问题（任务算失败）：" + "；".join(problems[:5]))
+
+
+def _run_sandboxed(d, t, n, cmd, slot, sb_mode, keep) -> None:
+    jd = _job_dir(d["id"])
+    o = d["options"]
     t0 = time.time()
     try:
-        p = subprocess.Popen(cmd, cwd=d["cwd"], env=_child_env(), stdin=subprocess.DEVNULL,
+        wrapped, env = agy_sandbox.build(cmd, sb_mode, d["cwd"], slot,
+                                         shell=bool(o.get("allowed_commands")), base_env=_child_env())
+    except agy_sandbox.SandboxInitError as e:
+        t.update(status="sandbox_init_failed", error=f"沙箱起不来（不重试、不降级）：{_mask(str(e))}", seconds=0)
+        return
+    try:
+        p = subprocess.Popen(wrapped, cwd=d["cwd"], env=env, stdin=subprocess.DEVNULL,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                              start_new_session=True)
     except OSError as e:
@@ -788,6 +847,16 @@ def _run_one(d: dict, t: dict, resume: str = None, n: int = 1) -> None:
         text = text[:MAX_OUTPUT] + f"\n…（输出太长，已截断，共 {len(text)} 字）"
     t.update(output=text, session_id=parsed["session_id"], tokens=parsed["tokens"],
              tool_steps=parsed["tool_steps"], denied=denied, agy_status=parsed["status"])
+    if agy_sandbox.is_init_failure(p.returncode, err):
+        # 先于通用的退出码判断：沙箱没装上，agy 根本没起；不重试、不降到弱权限
+        t.update(status="sandbox_init_failed",
+                 error="沙箱没装上，agy 没有启动（不重试、不降级）：" + _mask(agy_sandbox.init_failure_text(err)))
+        return
+    if p.returncode == 0 and parsed["session_id"]:
+        try:
+            agy_sandbox.record(parsed["session_id"], slot)
+        except (OSError, agy_sandbox.SandboxInitError):
+            pass
     if p.returncode != 0:
         t.update(status="error",
                  error=(f"退出码 {p.returncode} " + (parsed["error"] or t["stderr"])).strip())

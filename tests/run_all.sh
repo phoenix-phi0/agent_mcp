@@ -271,6 +271,8 @@ run 批量opencode $PY tests/tools/test_obatch.py
 run 批量codex   $PY tests/tools/test_cxbatch.py
 run 批量antigravity $PY tests/tools/test_agbatch.py
 run 路由agy     $PY tests/tools/test_llm_router_agy.py
+run Landlock包装器 $PY tests/tools/test_landlock_exec.py
+run agy写沙箱   $PY tests/tools/test_agy_sandbox.py
 run 指令执行器 $PY tests/tools/test_cmd.py
 run 任务书机器人 $PY tests/tools/test_build_task_prompt.py
 run HTN诊断    $PY tests/tools/test_htn_diag.py

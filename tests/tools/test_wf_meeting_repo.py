@@ -282,8 +282,12 @@ def test_backends(tmp):
     # agy：假 agy 进程
     fdir = tmp / 'fake_agy'
     fdir.mkdir()
-    old_agy = {k: os.environ.get(k) for k in ('GSB_AGY_BIN', 'FAKE_AGY_LOG', 'FAKE_AGY_PLAN', 'DSL_AGY_LOG_DIR')}
+    old_agy = {k: os.environ.get(k) for k in ('GSB_AGY_BIN', 'FAKE_AGY_LOG', 'FAKE_AGY_PLAN', 'DSL_AGY_LOG_DIR',
+                                              'AGY_SANDBOX_DIR')}
     fake = Fake(fdir)
+    # agy 写沙箱的状态父目录不能在仓库里（tmp 在 data/tmp 下），另找一个仓库外的临时目录
+    fake.sbx = Path(tempfile.mkdtemp(prefix='mrepo_sbx_'))
+    os.environ['AGY_SANDBOX_DIR'] = str(fake.sbx)
     os.environ['DSL_AGY_LOG_DIR'] = str(tmp / 'agy_logs')
     try:
         fake.plan([{'structured_output': {'speech': '看了 x.py:1'}}])
@@ -298,15 +302,34 @@ def test_backends(tmp):
               f'agy：只放只读命令（没有 python / pytest）：{cmds}')
         check('--mode' not in c['argv'], 'agy：不带 accept-edits')
         check(f'代码目录（只读）：{repo.resolve()}' in c['stdin'], 'agy：提示词写明代码目录只读')
+        check(c['home'].startswith(str(fake.sbx)), 'agy：经写沙箱启动（HOME 是槽位假 HOME）')
         fake.plan([{'structured_output': {'speech': '看了'}, 'touch': str(repo / 'evil.py')}])
+        r = L.submit_call('议题', None, 'cli:agy/gemini-4-neon', SCHEMA, agentic=ag())
+        c = fake.calls()[0]
+        check(c.get('touch', '').startswith('denied') and not (repo / 'evil.py').exists(),
+              f"agy 想在 repo 里写文件：被 Landlock 拒（repo-read-only 只放状态根）：{c.get('touch')}")
+        # 快照比对保留：模拟运行期间 repo 被改（如经本机服务代写），照样报 BackendError
+        real_snap = L._tree_snapshot
+        n = {'n': 0}
+
+        def fake_snap(root, git=False):
+            n['n'] += 1
+            s = real_snap(root, git)
+            if n['n'] > 1:
+                s['evil.py'] = (1, 1)
+            return s
+        L._tree_snapshot = fake_snap
         e = None
         try:
+            fake.plan([{'structured_output': {'speech': '看了'}}])
             L.submit_call('议题', None, 'cli:agy/gemini-4-neon', SCHEMA, agentic=ag())
         except L.BackendError as ex:
             e = str(ex)
-        check(e and '只读看代码' in e and 'evil.py' in e, f'agy 在 repo 里写了文件：报 BackendError（{e}）')
-        (repo / 'evil.py').unlink()
+        finally:
+            L._tree_snapshot = real_snap
+        check(e and '只读看代码' in e and 'evil.py' in e, f'agy 期间 repo 被改：报 BackendError（{e}）')
     finally:
+        shutil.rmtree(fake.sbx, ignore_errors=True)
         for k, v in old_agy.items():
             if v is None:
                 os.environ.pop(k, None)

@@ -127,6 +127,15 @@ class CapabilityError(BackendError):
     """模型不具备这次调用需要的能力（如 cli 通道带工具），也没有可用的 fallback。"""
 
 
+class SandboxInitError(BackendError):
+    """agy 的写沙箱（tools/agy_sandbox.py + landlock_exec）没搭起来：槽位拿不到、状态根不合格、
+    放行路径不对、Landlock 装不上（退出码 126 + LANDLOCK_INIT_FAILED:）。不重试、不 fallback。"""
+
+
+class SandboxAuditError(SandboxInitError):
+    """agy 跑完的审计发现原件 / cwd 祖先目录 / .git 指针被改：任务算失败，同样不 fallback（免得把问题吞成一条 warning）。"""
+
+
 def _setting(env: str, key: str, default: int) -> int:
     """环境变量 > config.json > 默认值。"""
     raw = os.environ.get(env) or config.get(key)
@@ -909,8 +918,12 @@ def _repo_where(repo):
             f"{'、'.join(REPO_READ_COMMANDS)}；不能改、建、删任何文件（跑完会比对，改了这一步直接失败）。\n\n")
 
 
-AGY_WEAK_NOTE = ("agy 没有系统级沙箱：权限只靠 --settings 的规则，放行 python（跑测试要用）等于可写任意文件，"
-                 "安全边界弱于 codex 沙箱")
+AGY_WEAK_NOTE = ("agy 的写边界由 Landlock 保证（tools/agy_sandbox.py：假 HOME 槽位 + landlock_exec，子进程继承、撤不掉）："
+                 "workspace-write 只能写 cwd、单任务临时目录和槽位状态根，只读模式只能写状态根，--settings 的 deny 规则"
+                 "只是工具层软限制。堵不住的：chmod/chown/utime/xattr 等元数据修改（现在以 root 跑）；通过本机服务"
+                 "（TCP / unix socket，如 BATCHMGR_URL）让别人代写；cwd/.git 指针文件在运行中被改只能事后审计发现；"
+                 "读不限制（凭据可被读出，属机密性问题）；跑命令时放行了 /dev/pts，可以写别的终端。"
+                 "cwd 里是真 .git 目录时 workspace-write 拒绝启动")
 
 
 def agy_slug(model) -> str:
@@ -1011,12 +1024,57 @@ def _agy_log_dir():
     return Path(os.environ.get("DSL_AGY_LOG_DIR") or Path(__file__).resolve().parents[1] / "data" / "agy_logs")
 
 
-def _agy_run(cmd, cwd, env, text, timeout, log_base=None):
-    """跑一次 agy：提示词从标准输入给，等它结束（超时杀整个进程组）。原始 stream-json 和 stderr 存到
+def _agy_sandbox_err(e):
+    """agy_sandbox.SandboxInitError → 本模块的 SandboxInitError（BackendError 子类，RouterClient 不 fallback）。"""
+    return SandboxInitError(f"agy 沙箱起不来：{e}")
+
+
+def _agy_acquire(conversation=None):
+    from . import agy_sandbox
+    try:
+        return agy_sandbox.acquire(conversation)
+    except agy_sandbox.SandboxInitError as e:
+        raise _agy_sandbox_err(e) from None
+
+
+def _agy_log_dir_ready():
+    try:
+        _agy_log_dir().mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+
+
+def _agy_audit(before, label="agy"):
+    """任务结束（成功 / 失败 / 超时都跑）：比对原件、cwd 祖先目录、.git 指针。有问题报 SandboxAuditError。"""
+    from . import agy_sandbox
+    problems = agy_sandbox.audit(before)
+    if problems:
+        _agy_raise_audit(problems, label)
+
+
+def _agy_raise_audit(problems, label="agy"):
+    log.error("%s 沙箱审计发现问题：%s", label, problems)
+    raise SandboxAuditError(f"{label} 跑完审计发现问题（任务算失败）：" + "；".join(problems[:8]))
+
+
+def _agy_run(cmd, cwd, env, text, timeout, log_base=None, *, slot=None, mode="read-only", shell=False,
+             extra_rw=()):
+    """跑一次 agy：经 agy_sandbox.build 包上 Landlock 再起（每次调用都重新包，重试也一样），提示词从标准输入给，
+    等它结束（超时杀整个进程组）。env 是基础环境（HOME、TMPDIR 等由沙箱覆盖）。原始 stream-json 和 stderr 存到
     log_base.jsonl / log_base.stderr.log（存不下不拦）。返回 dict：rc、out、err、timed_out、seconds、
-    parsed（agbatch._parse 的结果）、result（result 事件的内容）、denied（被拒的操作）、log。"""
+    parsed（agbatch._parse 的结果）、result（result 事件的内容）、denied（被拒的操作）、log。
+    沙箱没装上（build 失败，或退出码 126 + LANDLOCK_INIT_FAILED:）报 SandboxInitError，不算 agy 的错。"""
     import time as _time
+    from . import agy_sandbox
     from .agbatch import _denied_from_stderr, _parse, _payload
+    if slot is None:
+        raise SandboxInitError("agy 必须在沙箱槽位里起（_agy_acquire）")
+    try:
+        cmd, env = agy_sandbox.build(cmd, mode, cwd, slot, shell=shell, extra_rw=extra_rw, base_env=env)
+    except agy_sandbox.SandboxInitError as e:
+        raise _agy_sandbox_err(e) from None
+    if mode == "project-read-only" and extra_rw:
+        env["TMPDIR"] = str(extra_rw[0])        # 只读验收：TMPDIR 仍指向 qa_scratch（原来的用法）
     line = json.dumps({"event": "user", "message": {"role": "user", "content": text}}, ensure_ascii=False) + "\n"
     t0 = _time.time()
     timed_out = False
@@ -1046,6 +1104,8 @@ def _agy_run(cmd, cwd, env, text, timeout, log_base=None):
             log = f"{log_base}.jsonl"
         except OSError:
             log = None
+    if agy_sandbox.is_init_failure(p.returncode, err):
+        raise SandboxInitError(f"agy 沙箱没装上，agy 没有启动：{agy_sandbox.init_failure_text(err)}")
     result = {}
     for ln in out.splitlines():
         try:
@@ -1134,8 +1194,20 @@ class AgyCLIClient(_CLIBackend):
             sfile = Path(tmp) / "settings.json"
             sfile.write_text(json.dumps(_agy_settings("chat"), ensure_ascii=False), encoding="utf-8")
             base = _agy_log_dir() / f"{_time.strftime('%Y%m%d-%H%M%S')}_{os.getpid()}_{Path(tmp).name}_chat"
-            run = _agy_run(_agy_cmd(slug, sfile, timeout), cwd, _agentic_env(cwd, False),
-                           f"{system or DEFAULT_SYSTEM}\n\n{prompt}", timeout, base)
+            from . import agy_sandbox
+            slot = _agy_acquire()
+            _agy_log_dir_ready()
+            before = agy_sandbox.snapshot(cwd)
+            try:
+                run = _agy_run(_agy_cmd(slug, sfile, timeout), cwd, _agentic_env(cwd, False),
+                               f"{system or DEFAULT_SYSTEM}\n\n{prompt}", timeout, base, slot=slot, mode="read-only")
+                if run["parsed"].get("session_id") and run["rc"] == 0:
+                    agy_sandbox.record(run["parsed"]["session_id"], slot)
+            finally:
+                try:
+                    _agy_audit(before)
+                finally:
+                    slot.release()
         bad = _agy_fail("agy", run, "可用 DSL_AGY_TIMEOUT 调大")
         if bad:
             raise BackendError(bad)
@@ -1179,33 +1251,50 @@ def _agy_submit(ch, model, prompt, system, schema, agentic, max_tries, timeout):
     schema_f = ch.dir / "agy_schema.json"
     schema_f.write_text(json.dumps(ms, ensure_ascii=False), encoding="utf-8")
     project, before, where, mode = None, None, "", None
+    sb_mode, sb_shell, sb_rw = "read-only", False, ()      # 沙箱模式（agy_sandbox.build）、要不要 PTY、额外放行
     if agentic:
         cwd = Path(agentic["cwd"])
         sandbox = agentic.get("sandbox") or "workspace-write"
         timeout = agentic.get("timeout", 600)
-        env = _agentic_env(cwd, agentic.get("venv"))
+
+        def ro_env(proj):
+            # 只读类模式不建 .venv、不 pip install；项目里已经有 .venv 就照旧指过去（跑测试要用）
+            has = bool(agentic.get("venv")) and (Path(proj) / ".venv" / "bin" / "python").exists()
+            return _agentic_env(proj, has)
         if sandbox == REPO_SANDBOX:
-            # 会议看代码：cwd 就是代码目录，deny write_file(*)，只放只读命令，跑完比对
+            # 会议看代码：cwd 就是代码目录，Landlock 只放状态根，deny write_file(*)，只放只读命令，跑完比对
             project = cwd
+            env = ro_env(cwd)
             before = _tree_snapshot(project, git=True)
             cmds = list(REPO_READ_COMMANDS)
             settings = _agy_settings("readonly", commands=cmds)
             where = _repo_where(Path(cwd).resolve())
+            sb_mode, sb_shell = "repo-read-only", True
         elif sandbox in ("project-read-only", "read-only"):
-            # 只读验收：cwd 换成空的临时目录，项目目录不可写（deny write_file(*)），跑完比对项目文件
+            # 只读验收：cwd 换成空的临时目录，项目目录不可写（Landlock + deny write_file(*)），跑完比对项目文件
             project, cwd = cwd, ch.dir / "qa_scratch"
             cwd.mkdir(exist_ok=True)
-            env = dict(env, TMPDIR=str(cwd), PYTHONDONTWRITEBYTECODE="1")
+            env = dict(ro_env(project), PYTHONDONTWRITEBYTECODE="1")
             before = _tree_snapshot(project)
             cmds = agy_commands(agentic, project) if sandbox == "project-read-only" else list(AGY_READ_COMMANDS)
             settings = _agy_settings("readonly", commands=cmds)
+            if sandbox == "project-read-only":
+                # qa_scratch 照旧可写、TMPDIR 指向它（pytest 的输出捕获和 tmp_path 要写）
+                sb_mode, sb_rw = "project-read-only", (str(cwd),)
+                tmp_note = f"临时文件写在 {cwd}（TMPDIR 已指向它）。"
+            else:
+                sb_mode = "read-only"
+                tmp_note = "除了 TMPDIR 指向的临时目录，哪里都不能写。"
+            sb_shell = True
             where = (f"【工作环境】项目目录（只读）：{project}。先 cd 进去再读文件、跑测试；"
-                     f"临时文件写在 {cwd}（TMPDIR 已指向它）。不能改项目里的任何文件。\n\n")
+                     f"{tmp_note}不能改项目里的任何文件。\n\n")
         elif sandbox == "workspace-write":
+            env = _agentic_env(cwd, agentic.get("venv"))
             cmds = agy_commands(agentic, cwd)
             settings = _agy_settings("agentic", cwd=cwd, commands=cmds)
             mode = "accept-edits"
             where = f"【工作环境】项目目录：{Path(cwd).resolve()}，只能改这个目录里的文件。\n\n"
+            sb_mode, sb_shell = "workspace-write", True
         else:
             raise BackendError(f"agy 的 agentic.sandbox 只收 workspace-write / project-read-only / read-only / "
                                f"{REPO_SANDBOX}，收到 {sandbox}")
@@ -1232,6 +1321,16 @@ def _agy_submit(ch, model, prompt, system, schema, agentic, max_tries, timeout):
     deadline = t0 + timeout
     runs, tries, conv, degraded = [], [], None, None
     text, result = base_text, None
+    from . import agy_sandbox
+    if sb_mode == "workspace-write":
+        # 真 .git 目录先拦（build 里也会拦），免得白占一个槽位
+        g = Path(cwd).resolve() / ".git"
+        if g.is_dir() and not g.is_symlink():
+            raise SandboxInitError(f"agy 沙箱起不来：cwd 里是真 .git 目录（{g}），workspace-write 拒绝启动；"
+                                   "改用 git worktree 或 git init --separate-git-dir，让 cwd/.git 只是指针文件")
+    slot = _agy_acquire()           # 整个提交（含续会话重交）都在同一个槽位里
+    _agy_log_dir_ready()            # 先建好日志目录：跑的过程中再建会动到祖先目录，审计误报
+    sb_before = agy_sandbox.snapshot(cwd)
     try:
         n = 0
         while n < max(1, max_tries):
@@ -1239,7 +1338,10 @@ def _agy_submit(ch, model, prompt, system, schema, agentic, max_tries, timeout):
             if left < 5:
                 raise BackendError(f"agy 超过 {timeout} 秒没有按格式提交（{hint} 可调大）")
             cmd = _agy_cmd(slug, settings_f, left, schema_f, mode, conv)
-            run = _agy_run(cmd, cwd, env, text, left, f"{log_base}_try{n + 1}{'_s' if degraded else ''}")
+            # 每次都重新包；沙箱没装上在 _agy_run 里直接报 SandboxInitError（先于下面的 invalid --json-schema 判断，
+            # 不计入重试）
+            run = _agy_run(cmd, cwd, env, text, left, f"{log_base}_try{n + 1}{'_s' if degraded else ''}",
+                           slot=slot, mode=sb_mode, shell=sb_shell, extra_rw=sb_rw)
             runs.append(run)
             if (run["rc"] != 0 and degraded is None and "invalid --json-schema" in run["err"]):
                 # 格式里有 agy 不支持的关键字：给 agy 的格式去掉它们再交一次（不算一次交错），校验仍按完整格式
@@ -1252,6 +1354,8 @@ def _agy_submit(ch, model, prompt, system, schema, agentic, max_tries, timeout):
                 raise BackendError(bad)
             n += 1
             conv = run["parsed"].get("session_id") or conv
+            if conv:
+                agy_sandbox.record(conv, slot)
             so = run["result"].get("structured_output")
             notes = []
             if isinstance(so, dict):
@@ -1274,8 +1378,14 @@ def _agy_submit(ch, model, prompt, system, schema, agentic, max_tries, timeout):
             # 续不上会话（没拿到 conversation_id）就从头问，原提示词带上
             text = feedback if conv else f"{base_text}\n\n{feedback}"
     finally:
+        # 审计先拍（下面写 errors.jsonl 会动 ch.dir，也就是 cwd 的祖先目录），有问题最后再报
+        try:
+            sb_problems = agy_sandbox.audit(sb_before)
+        finally:
+            slot.release()
         LAST_USAGE["value"] = _agy_usage(runs, _time.time() - t0, slug)
         LAST_USAGE["value"]["tries"] = len(tries)
+        LAST_USAGE["value"]["sandbox"] = {"mode": sb_mode, "slot": slot.name}
         if degraded:
             LAST_USAGE["value"]["schema_dropped"] = degraded
         if agentic:
@@ -1289,6 +1399,8 @@ def _agy_submit(ch, model, prompt, system, schema, agentic, max_tries, timeout):
                         f.write(json.dumps(t, ensure_ascii=False, default=str) + "\n")
             except OSError:
                 pass
+        if sb_problems:                    # 成功 / 失败 / 超时都审计；有问题报 SandboxAuditError
+            _agy_raise_audit(sb_problems)
     if result is None:
         last = tries[-2:]
         why = "；".join("、".join(t["errors"][:3]) for t in last) or "没有交"
@@ -1454,7 +1566,7 @@ class RouterClient:
         for i, (b, m, label) in enumerate(plan):
             try:
                 return cli(b, m) if b else inner(m)
-            except CapabilityError:
+            except (CapabilityError, SandboxInitError):
                 raise
             except BackendError as e:
                 if i + 1 >= len(plan):
@@ -1511,7 +1623,7 @@ class RouterClient:
             for i, (b, m, label) in enumerate(plan):
                 try:
                     chunks = list(cli(b, m)) if b else None
-                except CapabilityError:
+                except (CapabilityError, SandboxInitError):
                     raise
                 except BackendError as e:
                     if i + 1 >= len(plan):

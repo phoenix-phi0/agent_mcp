@@ -30,9 +30,10 @@ def check(cond, msg):
         print("  ✗", msg)
 
 
+# agy 现在经 Landlock 写沙箱起（tools/agy_sandbox.py）：假 agy 只能写自己槽位的状态根，调用记录写在
+# $HOME/.gemini/antigravity-cli/fake_calls.jsonl（HOME 是槽位假 HOME），计数读所有槽位的记录（读不受限）。
 FAKE = r'''#!__PY__
-import json, os, sys
-log = os.environ["FAKE_AGY_LOG"]
+import glob, json, os, sys, time
 plan = json.load(open(os.environ["FAKE_AGY_PLAN"], encoding="utf-8"))
 argv = sys.argv[1:]
 def opt(name):
@@ -42,18 +43,24 @@ try:
     content = json.loads(line)["message"]["content"]
 except Exception:
     content = None
-cnt_f = log + ".count"
-n = int(open(cnt_f).read()) if os.path.exists(cnt_f) else 0
-open(cnt_f, "w").write(str(n + 1))
+home = os.environ["HOME"]
+log = os.path.join(home, ".gemini", "antigravity-cli", "fake_calls.jsonl")
+slots = os.path.dirname(os.path.dirname(home))
+n = sum(len(open(f).read().splitlines()) for f in glob.glob(os.path.join(slots, "slot-*", "home", ".gemini",
+                                                                       "antigravity-cli", "fake_calls.jsonl")))
 step = plan[min(n, len(plan) - 1)]
 rec = {"argv": argv, "cwd": os.getcwd(), "cwd_list": sorted(os.listdir(os.getcwd())), "stdin": content,
        "settings": json.load(open(opt("--settings"), encoding="utf-8")) if opt("--settings") else None,
        "schema": json.load(open(opt("--json-schema"), encoding="utf-8")) if opt("--json-schema") else None,
-       "env_tmpdir": os.environ.get("TMPDIR")}
+       "env_tmpdir": os.environ.get("TMPDIR"), "home": home, "t": time.time_ns()}
+if step.get("touch"):
+    try:
+        open(step["touch"], "w").write("changed")
+        rec["touch"] = "ok"
+    except OSError as e:
+        rec["touch"] = f"denied:{e.errno}"
 with open(log, "a", encoding="utf-8") as f:
     f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-if step.get("touch"):
-    open(step["touch"], "w").write("changed")
 if step.get("stderr"):
     sys.stderr.write(step["stderr"] + "\n")
 conv = step.get("conversation_id", "conv-1")
@@ -78,20 +85,23 @@ class Fake:
         self.bin = self.base / "agy"
         self.bin.write_text(FAKE.replace("__PY__", _sys.executable), encoding="utf-8")
         self.bin.chmod(0o755)
-        self.log = self.base / "calls.jsonl"
+        self.sbx = self.base / "sbx"
         self.plan_f = self.base / "plan.json"
-        os.environ.update(GSB_AGY_BIN=str(self.bin), FAKE_AGY_LOG=str(self.log), FAKE_AGY_PLAN=str(self.plan_f))
+        os.environ.update(GSB_AGY_BIN=str(self.bin), FAKE_AGY_PLAN=str(self.plan_f), AGY_SANDBOX_DIR=str(self.sbx))
+
+    def logs(self):
+        return list(self.sbx.glob("slot-*/home/.gemini/antigravity-cli/fake_calls.jsonl"))
 
     def plan(self, steps):
         self.plan_f.write_text(json.dumps(steps, ensure_ascii=False), encoding="utf-8")
-        for f in (self.log, Path(str(self.log) + ".count")):
-            if f.exists():
-                f.unlink()
+        for f in self.logs():
+            f.unlink()
 
     def calls(self):
-        if not self.log.exists():
-            return []
-        return [json.loads(x) for x in self.log.read_text(encoding="utf-8").splitlines() if x.strip()]
+        out = []
+        for f in self.logs():
+            out += [json.loads(x) for x in f.read_text(encoding="utf-8").splitlines() if x.strip()]
+        return sorted(out, key=lambda r: r["t"])
 
 
 def raises(fn, *a, **kw):
@@ -263,8 +273,12 @@ def test_agentic(fake, proj):
     check(not any(x in perm["allow"] for x in ("command(python)", "command(bash)", "command(sh)")), "不放行裸 python / bash")
     check("【命令】" in c["stdin"] and "只能改这个目录" in c["stdin"], "提示词里写明工作目录和放行的命令")
     u = L.LAST_USAGE["value"]
-    check(u.get("note") and "弱于 codex" in u["note"], "用量里写明安全边界弱于 codex 沙箱")
-    check("弱于 codex" in L._BACKENDS["agy"].describe(), "describe 里写明安全边界弱于 codex 沙箱")
+    check(u.get("note") and "Landlock" in u["note"] and "堵不住" in u["note"] and "/dev/pts" in u["note"]
+          and "chmod" in u["note"], "用量里写明写边界由 Landlock 保证、以及堵不住的部分")
+    check("Landlock" in L._BACKENDS["agy"].describe() and "堵不住" in L._BACKENDS["agy"].describe(),
+          "describe 里写明写边界和堵不住的部分")
+    check(u.get("sandbox", {}).get("mode") == "workspace-write" and c["home"].startswith(str(fake.sbx)),
+          f"workspace-write 经沙箱启动，HOME 是槽位假 HOME：{c['home']}")
     ag2 = dict(ag, test_cmd=None, allowed_tools=["Bash(make test:*)"])
     cmds = L.agy_commands(ag2, proj)
     check("make test" in cmds and f"{root}/.venv/bin/python" in cmds, f"卡上 Bash(…:*) 换成命令前缀；没测试命令也放行 .venv python")
@@ -288,9 +302,27 @@ def test_readonly(fake, proj):
     check(f"command({proj.resolve()}/.venv/bin/python)" in perm["allow"], "允许跑测试（项目 .venv 的 python）")
     check(f"项目目录（只读）：{proj}" in c["stdin"], "提示词写明项目目录只读")
     fake.plan([{"structured_output": {"decide": "通过", "overview": "看过了"}, "touch": str(proj / "evil.py")}])
-    e = raises(L.submit_call, "验收", None, "cli:agy/gemini-4-neon", SCHEMA, agentic=ag)
-    check(e is not None and "改动了项目文件" in e and "evil.py" in e, f"项目被改：报错：{e}")
-    (proj / "evil.py").unlink()
+    r = L.submit_call("验收", None, "cli:agy/gemini-4-neon", SCHEMA, agentic=ag)
+    c = fake.calls()[0]
+    check(c.get("touch", "").startswith("denied") and not (proj / "evil.py").exists() and r["summary"] == "看过了",
+          f"只读验收时 agy 写项目文件被 Landlock 拒（项目里没有 evil.py）：{c.get('touch')}")
+    # 快照比对仍保留（Landlock 之外的核对，如经本机服务代写）：模拟运行期间项目被别人改了
+    real_snap = L._tree_snapshot
+    calls_n = {"n": 0}
+
+    def fake_snap(root, git=False):
+        calls_n["n"] += 1
+        snap = real_snap(root, git)
+        if calls_n["n"] > 1:
+            snap["evil.py"] = (1, 1)
+        return snap
+    L._tree_snapshot = fake_snap
+    try:
+        fake.plan([{"structured_output": {"decide": "通过", "overview": "看过了"}}])
+        e = raises(L.submit_call, "验收", None, "cli:agy/gemini-4-neon", SCHEMA, agentic=ag)
+    finally:
+        L._tree_snapshot = real_snap
+    check(e is not None and "改动了项目文件" in e and "evil.py" in e, f"项目被改（快照比对）：报错：{e}")
 
 
 def test_cards():
@@ -325,7 +357,7 @@ def test_live():
         print("  SKIP：没设 AGB_ROUTER_LIVE=1")
         return
     from tools import llm_router as L
-    for k in ("GSB_AGY_BIN", "FAKE_AGY_LOG", "FAKE_AGY_PLAN"):
+    for k in ("GSB_AGY_BIN", "FAKE_AGY_LOG", "FAKE_AGY_PLAN", "AGY_SANDBOX_DIR"):
         os.environ.pop(k, None)
     os.environ["DSL_AGY_TIMEOUT"] = "180"
     try:
@@ -345,7 +377,7 @@ def test_live():
 def run():
     tmp = Path(tempfile.mkdtemp(prefix="agy_router_test_"))
     saved = {k: os.environ.get(k) for k in ("GSB_AGY_BIN", "FAKE_AGY_LOG", "FAKE_AGY_PLAN", "DSL_AGY_LOG_DIR",
-                                            "WF_SUBMIT_FAILS")}
+                                            "WF_SUBMIT_FAILS", "AGY_SANDBOX_DIR")}
     try:
         os.environ["DSL_AGY_LOG_DIR"] = str(tmp / "logs")
         os.environ["WF_SUBMIT_FAILS"] = ""
