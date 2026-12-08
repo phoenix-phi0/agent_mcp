@@ -148,6 +148,10 @@ BACKENDS = {
     # codex exec（ChatGPT 账号登录，~/.codex/auth.json）：有系统级沙箱（read-only / workspace-write）
     ("cli", "codex"): Backend("本机 Codex（codex exec，ChatGPT 账号）", True, _CLI,
                               True, False),
+    # Antigravity CLI（agy，Google 账号登录，Gemini 4）：模型写家族 gemini-4-carbon / -neon / -hydrogen，
+    # 「@努力程度」换成 slug 后缀（gemini-4-neon-high），见 llm_router.agy_slug。没有系统级沙箱，权限靠 --settings
+    ("cli", "agy"): Backend("本机 Antigravity（agy，Google 账号，Gemini 4）", True, _CLI,
+                            True, False),
     # Muse：不是本机程序，是轮询 mbatch 队列的执行端（tools/muse_backend.py）；不能选模型，写 cli:muse
     ("cli", "muse"): Backend("Muse（经 mbatch 队列，轮询认领）", True, _CLI, False, False),
 }
@@ -157,7 +161,8 @@ CHANNELS = ("api", "cli")
 # 模型名后面「@努力程度」：只有 claude -p 有 --effort。值是 claude 认的那几个，
 # 写错了在解析时就报，不要等到真起 claude 才失败。
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
-EFFORT_BACKENDS = {("cli", "claude"), ("cli", "codex")}   # codex：-c model_reasoning_effort=…
+# codex：-c model_reasoning_effort=…；agy：换成模型 slug 的后缀（没有的档降到最近的有效档）
+EFFORT_BACKENDS = {("cli", "claude"), ("cli", "codex"), ("cli", "agy")}
 
 
 class ModelSpec(NamedTuple):

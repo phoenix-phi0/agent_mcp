@@ -1,0 +1,18 @@
+{
+  "model": "cli:agy/gemini-4-neon",
+  "cost": 2,
+  "description": "中档 Gemini 工程师（Gemini 4 Neon，经 Antigravity CLI，走 Google 订阅、不占 Claude 额度），只能写项目目录、shell 只放行测试命令和几条只读命令。适合规格写清楚的一般模块：几个函数和错误码、要读懂前面代码再配合。没有系统级沙箱：放行 python 等于可写任意文件，安全边界弱于 Codex；没有探针和审查，难任务给更高档。",
+  "packages": [],
+  "skills": [
+    "skills/implementation.md"
+  ],
+  "effort": "medium",
+  "agentic": {
+    "cwd": "work/{project}",
+    "sandbox": "workspace-write",
+    "timeout": 2400,
+    "max_turns": 60,
+    "venv": true
+  },
+  "category": "实现"
+}

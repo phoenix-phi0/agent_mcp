@@ -4,6 +4,8 @@
 # HUMAN 的卡 model=human：受控运行轮到它就停下，人在查看器上按格式交发言，不调模型。
 # 发言里点名追问（ask）时，被点名的角色紧跟着回答一次。最多开三轮（第一轮 + 跳回两次）。
 # 结论记在 decision（格式 meeting_decision），全部发言在 minutes。
+# 可选：meeting_repo（meeting.zs 的入口参数 repo）——设了以后下面四种步骤都在这个目录里只读地看代码（verbs/workflow/_agents.py），
+# 任务后面自动加一句「可以在 <repo> 里只读查看代码…引用代码时写 文件:行」；没设和原来一样。
 清空 minutes
 清空 open_issues
 标记:r

@@ -704,10 +704,45 @@ CODEX_SANDBOXES = ("read-only", "workspace-write", "project-read-only")
 _SNAP_SKIP = {".venv", ".pytest_cache", "__pycache__", ".git", "node_modules"}
 
 
-def _tree_snapshot(root):
-    """项目目录里每个文件的 (大小, 修改时间)；跳过虚拟环境和各种缓存。比对两次就知道有没有被改。"""
+def _runtime_dirs():
+    """本进程（编排、各后端）自己会往里写的目录：只读看代码比对快照时跳过，免得把自己的日志当成「改了代码」。"""
+    base = Path(__file__).resolve().parents[1] / "data"
+    return [_agy_log_dir(), Path(os.environ.get("DSL_CODEX_LOG_DIR") or base / "codex_logs"),
+            base / "tmp", base / "submit_fails", Path(__file__).resolve().parents[1] / "workflow_demo" / "runs"]
+
+
+def _tree_snapshot(root, git=False):
+    """项目目录里每个文件的 (大小, 修改时间)；跳过虚拟环境和各种缓存。比对两次就知道有没有被改。
+
+    git=True（只读看代码用，见 REPO_SANDBOX）：目录在 git 工作树里时只看 git 认的文件（已跟踪的加上没被忽略的
+    新文件），再跳过本进程自己写日志的目录（_runtime_dirs）；不在 git 里照旧整棵树走一遍。
+    代码目录可能就是 agent_mcp 本身，data/ 下的日志、运行记录跑着就在变，整棵树比会误报。"""
     out = {}
     root = Path(root)
+    if git:
+        try:
+            p = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "-co", "--exclude-standard"],
+                               capture_output=True, timeout=120)
+        except (OSError, subprocess.TimeoutExpired):
+            p = None
+        if p is not None and p.returncode == 0:
+            real = root.resolve()
+            skip = []
+            for d in _runtime_dirs():
+                try:
+                    skip.append(Path(d).resolve().relative_to(real).as_posix())
+                except ValueError:
+                    pass
+            for rel in p.stdout.decode("utf-8", "replace").split("\0"):
+                if (not rel or _SNAP_SKIP.intersection(rel.split("/"))
+                        or any(rel == s or rel.startswith(s + "/") for s in skip if s != ".")):
+                    continue
+                try:
+                    st = (root / rel).stat()
+                except OSError:
+                    continue
+                out[rel] = (st.st_size, st.st_mtime_ns)
+            return out
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in _SNAP_SKIP]
         for f in filenames:
@@ -817,6 +852,456 @@ class CodexCLIClient(_CLIBackend):
         return reply
 
 
+# ----------------------------------------------------------------------
+# cli:agy —— Google Antigravity CLI（agy 1.5.25，Gemini 4），2026-12-08 本机实测
+#
+# - 提示词从标准输入给：`-p "" --input-format stream-json`，一行
+#   {"event": "user", "message": {"role": "user", "content": …}}（长提示词当 -p 参数会撞单个参数 128KB 的上限）。
+#   输出 --output-format stream-json，最后一行 result 事件：conversation_id / status / response / error /
+#   num_turns / usage{input_tokens, output_tokens, thinking_tokens, cache_read_tokens} / structured_output。
+#   没有钱数（订阅计费）。--conversation <id> 续同一会话（num_turns 累加，usage 是这一次的）。
+# - --json-schema <文件>：agy 把格式变成它的 finish 工具，自己先按格式校验、不合格让模型重交；结果在
+#   result.structured_output。交不上时 status 仍是 SUCCESS，只是没有 structured_output。格式本身不合法时
+#   退出码 1、stderr「invalid --json-schema: …」。workflow_demo/formats 里用到的关键字（allOf/if/then/const/
+#   contains/not/pattern/enum/minItems…）和 $ref/$defs/oneOf/patternProperties/dependentRequired 实测都收，
+#   所以不降级；万一以后撞上 invalid --json-schema，去掉 AGY_SCHEMA_DROP 里的关键字再交一次（校验仍按完整格式）。
+# - 权限只靠 --settings（本次会话有效，不落盘到 ~/.gemini）。实测：Deny > Allow；write_file 的规则按路径分量
+#   前缀匹配（deny …/pro 不挡 …/proj），不认 regex: 和通配；deny write_file(*) 会盖掉任何 allow write_file(…)；
+#   **allow write_file(cwd) 并不限制写 cwd 以外**（accept-edits 和默认模式下都能写别的目录），所以 agentic 要把
+#   cwd 每一级祖先目录里的其他项逐个 deny 掉，见 _agy_settings。shell 命令不放行就被自动拒绝，而且这一轮直接结束
+#   （退出码 0、status SUCCESS、response 空、stderr 有 auto-denied）。复合命令（cd x && …）逐段查，cd 不用放行。
+# - --mode 只用 accept-edits（auto 受 AppArmor 限制不可用，plan 做不成事）；--sandbox 同样受限，不用。
+AGY_FAMILIES = {
+    "gemini-4-carbon": ("low", "medium", "high"),              # 最强：代码和复杂长任务
+    "gemini-4-neon": ("low", "medium", "high", "xhigh"),        # 中档
+    "gemini-4-hydrogen": ("low", "medium", "high", "xhigh"),    # 最快最便宜：日常、执行子任务
+}
+AGY_LEVELS = ("low", "medium", "high", "xhigh")
+AGY_DEFAULT_FAMILY = "gemini-4-neon"
+AGY_DEFAULT_EFFORT = "medium"
+AGY_KILL_GRACE = 10          # 子进程超时比 --print-timeout 多给几秒，让 agy 自己先收尾吐出 result
+# 只在 agy 报 invalid --json-schema 时才从给它的格式里去掉（校验仍按完整格式）
+AGY_SCHEMA_DROP = ("allOf", "anyOf", "oneOf", "not", "if", "then", "else", "contains", "pattern",
+                   "patternProperties", "dependentRequired", "dependentSchemas", "format", "$ref", "$defs",
+                   "definitions", "unevaluatedProperties", "prefixItems", "propertyNames")
+# agentic / 只读验收另外放行的只读命令：agy 碰到没放行的命令会直接结束这一轮，常用的查看命令放开少白跑几轮。
+# 重定向（cat a > b）照样能写文件——放行了 python 以后这点已经不是额外的口子
+AGY_READ_COMMANDS = ("ls", "pwd", "cat", "head", "tail", "wc", "grep", "rg",
+                     "git status", "git diff", "git log", "git show")
+# repo-read-only：会议看代码（verbs/workflow/_agents.py 按流程变量 meeting_repo 给会议步骤换上，卡上不能写）。
+# 跟 project-read-only 的区别：cwd 就是代码目录本身（不换临时目录），不跑测试、不放 python，只读文件、搜代码、
+# 跑 REPO_READ_COMMANDS 里的只读命令。claude 只给 Read/Grep/Glob 和这几条 Bash，dontAsk 模式下别的一律拒；
+# codex 用 read-only 沙箱；agy deny write_file(*)、只放这几条命令。三家跑完都比对代码目录（_tree_snapshot git=True），
+# 被改了报 BackendError。find 不放：-delete / -exec 能写，agy 的规则只按前缀匹配挡不住，找文件用自带的 Glob / 文件工具。
+REPO_SANDBOX = "repo-read-only"
+REPO_READ_COMMANDS = AGY_READ_COMMANDS
+REPO_READ_TOOLS = ("Read", "Grep", "Glob")
+REPO_DENY_TOOLS = ("Edit", "Write", "NotebookEdit", "MultiEdit")
+
+
+def repo_read_tools():
+    """claude 只读看代码时的 --allowed-tools：Read/Grep/Glob 加只读命令的 Bash(…:*)。"""
+    return [*REPO_READ_TOOLS, *(f"Bash({c}:*)" for c in REPO_READ_COMMANDS)]
+
+
+def _repo_where(repo):
+    return (f"【工作环境】代码目录（只读）：{repo}，当前目录就是它。可以读文件、搜代码，可以跑这些只读命令："
+            f"{'、'.join(REPO_READ_COMMANDS)}；不能改、建、删任何文件（跑完会比对，改了这一步直接失败）。\n\n")
+
+
+AGY_WEAK_NOTE = ("agy 没有系统级沙箱：权限只靠 --settings 的规则，放行 python（跑测试要用）等于可写任意文件，"
+                 "安全边界弱于 codex 沙箱")
+
+
+def agy_slug(model) -> str:
+    """cli:agy 的模型名（去掉 cli:agy/ 之后的部分）→ agy --model 的 slug。
+
+    家族 gemini-4-carbon / gemini-4-neon / gemini-4-hydrogen，也收完整 slug（gemini-4-neon-high）；
+    「@努力程度」（卡里的 effort 加载后变成 model@effort）优先于 slug 自带的档位，max 当 xhigh；
+    该家族没有的档降到最近的有效档（carbon 没有 xhigh → high）。不写模型 = gemini-4-neon-medium。"""
+    base, eff = config.split_effort(model or "")
+    base = base.strip() or AGY_DEFAULT_FAMILY
+    fam, own = None, ""
+    if base in AGY_FAMILIES:
+        fam = base
+    else:
+        for f in AGY_FAMILIES:
+            if base.startswith(f + "-") and base[len(f) + 1:] in AGY_LEVELS:
+                fam, own = f, base[len(f) + 1:]
+                break
+    if fam is None:
+        raise BackendError(f"agy 的模型「{model}」不认识：写家族 {' / '.join(AGY_FAMILIES)}（可带 @low/@medium/@high/@xhigh），"
+                           f"或完整 slug 如 gemini-4-neon-high")
+    effort = (eff or own or AGY_DEFAULT_EFFORT).lower()
+    if effort == "max":
+        effort = "xhigh"
+    if effort not in AGY_LEVELS:
+        raise BackendError(f"agy 的模型「{model}」：努力程度「{effort}」不认识，可用 {'、'.join(AGY_LEVELS)}（max 当 xhigh）")
+    levels = AGY_FAMILIES[fam]
+    if effort not in levels:
+        want = AGY_LEVELS.index(effort)
+        effort = min(levels, key=lambda x: (abs(AGY_LEVELS.index(x) - want), AGY_LEVELS.index(x)))
+    return f"{fam}-{effort}"
+
+
+def _agy_settings(kind, cwd=None, commands=()):
+    """--settings 的内容。kind：
+    chat      纯问答 / 按格式提交：deny write_file(*)，不放任何命令
+    agentic   在 cwd 干活：allow write_file(cwd)，deny cwd/.git 和 cwd 祖先目录里的其他项（allow 本身管不住 cwd 外）
+    readonly  只读验收：deny write_file(*)（实测会盖掉任何 allow write_file，所以临时目录也不放，pytest 的临时文件
+              经 TMPDIR 由测试进程自己写，不经 agy 的写文件工具），放行 commands
+    三种都带 agbatch.ALWAYS_DENY（sudo、rm -rf、curl、wget、写 .git/ 和凭据目录、读 ~/.ssh）。"""
+    from .agbatch import ALWAYS_DENY, write_scope_deny
+    deny, allow = list(ALWAYS_DENY), []
+    if kind in ("chat", "readonly"):
+        deny.append("write_file(*)")
+    elif kind == "agentic":
+        root = Path(cwd).resolve()
+        warns = []
+        deny += write_scope_deny(root, warns)
+        for w in warns:
+            log.warning("agy agentic %s", w)
+        allow.append(f"write_file({root})")
+    else:
+        raise BackendError(f"agy 权限种类不认识：{kind}")
+    if kind != "chat":
+        allow += [f"command({c})" for c in dict.fromkeys(commands) if c]
+    return {"permissions": {"deny": deny, "ask": [], "allow": allow}}
+
+
+def agy_commands(agentic, project):
+    """agentic / 只读验收放行的命令前缀：调用方给的测试命令（agentic["test_cmd"]、agentic["allowed_commands"]、
+    卡上 allowed_tools 里的 Bash(…:*)），加项目虚拟环境的 python / pytest / pip（绝对路径和 .venv/bin/ 相对写法；
+    拿不到测试命令也照放，跑测试要用），再加几条只读查看命令。"""
+    import re as _re
+    cmds = []
+    tc = (agentic or {}).get("test_cmd")
+    if isinstance(tc, str) and tc.strip():
+        cmds.append(tc.strip())
+    for c in (agentic or {}).get("allowed_commands") or []:
+        if isinstance(c, str) and c.strip():
+            cmds.append(c.strip())
+    for t in (agentic or {}).get("allowed_tools") or []:
+        m = _re.fullmatch(r"Bash\((.+?)(?::\*)?\)", str(t).strip())
+        if m and m[1].strip() not in ("", "*"):
+            cmds.append(m[1].strip())
+    vbin = Path(project).resolve() / ".venv" / "bin"
+    for exe in ("python", "python3", "pytest", "pip"):
+        cmds += [str(vbin / exe), f".venv/bin/{exe}"]
+    cmds += list(AGY_READ_COMMANDS)
+    return list(dict.fromkeys(cmds))
+
+
+def _agy_cmd(slug, settings_file, timeout=None, schema_file=None, mode=None, conversation=None):
+    """agy 无头调用的命令行。提示词由 _agy_run 从标准输入给。"""
+    cmd = [AgyCLIClient.binary(), "-p", "", "--input-format", "stream-json", "--output-format", "stream-json",
+           "--disable-slash-commands", "--settings", str(settings_file), "--model", slug]
+    if timeout:
+        cmd += ["--print-timeout", f"{max(1, int(timeout))}s"]
+    if schema_file:
+        cmd += ["--json-schema", str(schema_file)]
+    if mode:
+        cmd += ["--mode", mode]
+    if conversation:
+        cmd += ["--conversation", conversation]
+    return cmd
+
+
+def _agy_log_dir():
+    return Path(os.environ.get("DSL_AGY_LOG_DIR") or Path(__file__).resolve().parents[1] / "data" / "agy_logs")
+
+
+def _agy_run(cmd, cwd, env, text, timeout, log_base=None):
+    """跑一次 agy：提示词从标准输入给，等它结束（超时杀整个进程组）。原始 stream-json 和 stderr 存到
+    log_base.jsonl / log_base.stderr.log（存不下不拦）。返回 dict：rc、out、err、timed_out、seconds、
+    parsed（agbatch._parse 的结果）、result（result 事件的内容）、denied（被拒的操作）、log。"""
+    import time as _time
+    from .agbatch import _denied_from_stderr, _parse, _payload
+    line = json.dumps({"event": "user", "message": {"role": "user", "content": text}}, ensure_ascii=False) + "\n"
+    t0 = _time.time()
+    timed_out = False
+    try:
+        p = subprocess.Popen(cmd, cwd=str(cwd), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
+                             start_new_session=True)
+    except OSError as e:
+        raise BackendError(f"agy 起不来：{e}") from None
+    try:
+        out, err = p.communicate(line, timeout=timeout + AGY_KILL_GRACE)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        from .agbatch import _killpg
+        _killpg(p.pid)
+        try:
+            out, err = p.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            out, err = "", ""
+    out, err = out or "", err or ""
+    log = None
+    if log_base is not None:
+        try:
+            Path(log_base).parent.mkdir(parents=True, exist_ok=True)
+            Path(f"{log_base}.jsonl").write_text(out, encoding="utf-8")
+            Path(f"{log_base}.stderr.log").write_text(err, encoding="utf-8")
+            log = f"{log_base}.jsonl"
+        except OSError:
+            log = None
+    result = {}
+    for ln in out.splitlines():
+        try:
+            ev = json.loads(ln)
+        except ValueError:
+            continue
+        if isinstance(ev, dict) and (ev.get("event") or ev.get("type")) == "result":
+            result = _payload(ev, "result")
+    parsed = _parse(out)
+    return {"rc": p.returncode, "out": out, "err": err, "timed_out": timed_out,
+            "seconds": round(_time.time() - t0, 1), "parsed": parsed, "result": result,
+            "denied": (_denied_from_stderr(err) + parsed["denied"])[:20], "log": log}
+
+
+def _agy_usage(runs, seconds=None, slug=None):
+    """几次 agy 调用（续会话的重交也算）的 token 加总，字段对齐 _codex_usage。订阅计费，不报美元。"""
+    tot = {"input": 0, "output": 0, "thinking": 0, "cache_read": 0}
+    seen, turns = False, 0
+    for r in runs:
+        tk = (r.get("parsed") or {}).get("tokens")
+        if isinstance(tk, dict):
+            seen = True
+            for k in tot:
+                tot[k] += tk.get(k) or 0
+        n = (r.get("result") or {}).get("num_turns")
+        if isinstance(n, int):
+            turns = max(turns, n)
+    out = {"turns": turns or None, "input_tokens": tot["input"] if seen else None,
+           "output_tokens": tot["output"] if seen else None, "cache_read": tot["cache_read"] if seen else None,
+           "reasoning_tokens": tot["thinking"] if seen else None, "billing": "subscription", "cost_usd": None,
+           "calls": len(runs)}
+    if slug:
+        out["model"] = slug
+    if seconds is not None:
+        out["seconds"] = round(seconds, 1)
+    logs = [r["log"] for r in runs if r.get("log")]
+    if logs:
+        out["event_log"] = logs[-1]
+        out["event_logs"] = logs
+    return out
+
+
+def _agy_fail(label, run, timeout_hint):
+    """一次 agy 调用失败的说明：退出码非 0、超时、status 不是 SUCCESS；没失败返回 None。"""
+    pr, res = run["parsed"], run["result"]
+    denied = "；".join(run["denied"][:3])
+    extra = f"（有操作被拒：{denied}）" if denied else ""
+    if run["timed_out"]:
+        return f"{label} 超过时限没有返回（{timeout_hint}）{extra}"
+    if run["rc"] != 0:
+        return f"{label} 报错（退出码 {run['rc']}）：{(pr.get('error') or _head(run['err']) or _head(run['out'], 3))[:300]}{extra}"
+    if pr.get("status") != "SUCCESS":
+        why = pr.get("error") or ("事件流里没有 result" if not pr.get("has_result") else "")
+        return f"{label} status={pr.get('status')} {why}".rstrip() + extra
+    return None
+
+
+class AgyCLIClient(_CLIBackend):
+    """agy 纯问答：空的临时目录做 cwd，settings 里 deny write_file(*)、不放任何命令；system 拼在提示词前面
+    （agy 没有换系统提示词的参数，同 codex）。Google 账号登录靠 HOME 下 agy 自己的配置。
+
+    可执行文件：GSB_AGY_BIN > PATH 上的 agy > ~/.local/bin/agy（systemd 服务的 PATH 里没有 ~/.local/bin）。
+    超时：DSL_AGY_TIMEOUT > config.json 的 agy_timeout > 90 秒。"""
+
+    name = "agy"
+
+    @staticmethod
+    def binary() -> str:
+        for cand in (os.environ.get("GSB_AGY_BIN"), shutil.which("agy"), str(Path.home() / ".local" / "bin" / "agy")):
+            if cand and os.path.isfile(cand) and os.access(cand, os.X_OK):
+                return cand
+        raise BackendError("找不到 agy（PATH 和 ~/.local/bin 里都没有；可用 GSB_AGY_BIN 指定）")
+
+    def describe(self) -> str:
+        return super().describe() + f"；agentic：{AGY_WEAK_NOTE}"
+
+    def complete(self, prompt, system, model) -> str:
+        if self.use_wsl():
+            raise BackendError("agy 后端还不支持经 WSL 调")
+        slug = agy_slug(model)
+        timeout = _setting("DSL_AGY_TIMEOUT", "agy_timeout", DEFAULT_TIMEOUT)
+        import time as _time
+        with tempfile.TemporaryDirectory(prefix="dsl_agy_") as tmp:
+            cwd = Path(tmp) / "cwd"          # settings 文件放在 cwd 外面，cwd 保持空的
+            cwd.mkdir()
+            sfile = Path(tmp) / "settings.json"
+            sfile.write_text(json.dumps(_agy_settings("chat"), ensure_ascii=False), encoding="utf-8")
+            base = _agy_log_dir() / f"{_time.strftime('%Y%m%d-%H%M%S')}_{os.getpid()}_{Path(tmp).name}_chat"
+            run = _agy_run(_agy_cmd(slug, sfile, timeout), cwd, _agentic_env(cwd, False),
+                           f"{system or DEFAULT_SYSTEM}\n\n{prompt}", timeout, base)
+        bad = _agy_fail("agy", run, "可用 DSL_AGY_TIMEOUT 调大")
+        if bad:
+            raise BackendError(bad)
+        reply = (run["parsed"].get("response") or "").strip()
+        if not reply:
+            denied = "；".join(run["denied"][:3])
+            raise BackendError("agy 没有输出" + (f"（有操作被拒：{denied}）" if denied else "")
+                               + (f"：{_head(run['err'], 3)[:300]}" if run["err"].strip() and not denied else ""))
+        return reply
+
+
+def _agy_schema_drop(schema, drop=AGY_SCHEMA_DROP):
+    """去掉 drop 里的关键字（递归），返回 (新格式, 去掉了哪些)。只在 agy 报 invalid --json-schema 时用。"""
+    removed = set()
+
+    def walk(x, in_props=False):
+        if isinstance(x, dict):
+            out = {}
+            for k, v in x.items():
+                if not in_props and k in drop:
+                    removed.add(k)
+                    continue
+                # properties 下面的键是字段名，不是关键字
+                out[k] = walk(v, in_props=(k == "properties" and not in_props))
+            return out
+        if isinstance(x, list):
+            return [walk(v) for v in x]
+        return x
+    return walk(schema), sorted(removed)
+
+
+def _agy_submit(ch, model, prompt, system, schema, agentic, max_tries, timeout):
+    """按格式提交的 agy 分支（submit_call 调）：--json-schema 拿 structured_output，经 from_model / coerce /
+    repair / validate；不合格把逐条错误作为新一轮提示词，--conversation 续同一会话重交，总次数不超过 max_tries。
+    agentic 见 _agy_settings。返回结果 dict；交不上 / 出错报 BackendError。用量写进 LAST_USAGE。"""
+    import time as _time
+    from . import wf_submit
+    t0 = _time.time()
+    slug = agy_slug(model)
+    ms = wf_submit.model_schema(schema)             # 给模型的字段名（summary 叫 overview）
+    schema_f = ch.dir / "agy_schema.json"
+    schema_f.write_text(json.dumps(ms, ensure_ascii=False), encoding="utf-8")
+    project, before, where, mode = None, None, "", None
+    if agentic:
+        cwd = Path(agentic["cwd"])
+        sandbox = agentic.get("sandbox") or "workspace-write"
+        timeout = agentic.get("timeout", 600)
+        env = _agentic_env(cwd, agentic.get("venv"))
+        if sandbox == REPO_SANDBOX:
+            # 会议看代码：cwd 就是代码目录，deny write_file(*)，只放只读命令，跑完比对
+            project = cwd
+            before = _tree_snapshot(project, git=True)
+            cmds = list(REPO_READ_COMMANDS)
+            settings = _agy_settings("readonly", commands=cmds)
+            where = _repo_where(Path(cwd).resolve())
+        elif sandbox in ("project-read-only", "read-only"):
+            # 只读验收：cwd 换成空的临时目录，项目目录不可写（deny write_file(*)），跑完比对项目文件
+            project, cwd = cwd, ch.dir / "qa_scratch"
+            cwd.mkdir(exist_ok=True)
+            env = dict(env, TMPDIR=str(cwd), PYTHONDONTWRITEBYTECODE="1")
+            before = _tree_snapshot(project)
+            cmds = agy_commands(agentic, project) if sandbox == "project-read-only" else list(AGY_READ_COMMANDS)
+            settings = _agy_settings("readonly", commands=cmds)
+            where = (f"【工作环境】项目目录（只读）：{project}。先 cd 进去再读文件、跑测试；"
+                     f"临时文件写在 {cwd}（TMPDIR 已指向它）。不能改项目里的任何文件。\n\n")
+        elif sandbox == "workspace-write":
+            cmds = agy_commands(agentic, cwd)
+            settings = _agy_settings("agentic", cwd=cwd, commands=cmds)
+            mode = "accept-edits"
+            where = f"【工作环境】项目目录：{Path(cwd).resolve()}，只能改这个目录里的文件。\n\n"
+        else:
+            raise BackendError(f"agy 的 agentic.sandbox 只收 workspace-write / project-read-only / read-only / "
+                               f"{REPO_SANDBOX}，收到 {sandbox}")
+        vpy = Path(project or agentic["cwd"]).resolve() / ".venv" / "bin" / "python"
+        if agentic.get("venv"):
+            where += f"【虚拟环境】命令里用 {vpy}（如 {vpy} -m pytest、{vpy} -m pip install -r requirements.txt）。\n\n"
+        where += ("【命令】只放行这些命令开头的 shell 命令：" + "、".join(cmds[:24]) +
+                  "。别的命令会被自动拒绝并直接结束这一轮，不要用；读文件、找文件、改文件用你自带的文件工具。\n\n")
+        hint = "agentic.timeout"
+    else:
+        cwd = ch.dir / "agy_chat"                      # 空目录，不放格式和 settings
+        cwd.mkdir(exist_ok=True)
+        settings = _agy_settings("chat")
+        timeout = timeout or _setting("DSL_AGY_TIMEOUT", "agy_timeout", DEFAULT_TIMEOUT)
+        env = _agentic_env(cwd, False)
+        hint = "卡的 timeout / DSL_AGY_TIMEOUT"
+    settings_f = ch.dir / "agy_settings.json"
+    settings_f.write_text(json.dumps(settings, ensure_ascii=False, indent=1), encoding="utf-8")
+    hint_text = (wf_submit.shape_hint(ms).replace("submit 的参数", "交的结构化结果")
+                 .replace("一次 submit 里", "一次结构化输出里"))
+    ask = "\n\n结果按指定的 JSON 格式交（结构化输出，会被逐字段校验，交错了会让你改）。" + hint_text
+    base_text = f"{system or DEFAULT_SYSTEM}\n\n{where}{prompt}{ask}"
+    log_base = _agy_log_dir() / f"{_time.strftime('%Y%m%d-%H%M%S')}_{os.getpid()}_{ch.dir.name}"
+    deadline = t0 + timeout
+    runs, tries, conv, degraded = [], [], None, None
+    text, result = base_text, None
+    try:
+        n = 0
+        while n < max(1, max_tries):
+            left = deadline - _time.time()
+            if left < 5:
+                raise BackendError(f"agy 超过 {timeout} 秒没有按格式提交（{hint} 可调大）")
+            cmd = _agy_cmd(slug, settings_f, left, schema_f, mode, conv)
+            run = _agy_run(cmd, cwd, env, text, left, f"{log_base}_try{n + 1}{'_s' if degraded else ''}")
+            runs.append(run)
+            if (run["rc"] != 0 and degraded is None and "invalid --json-schema" in run["err"]):
+                # 格式里有 agy 不支持的关键字：给 agy 的格式去掉它们再交一次（不算一次交错），校验仍按完整格式
+                lite, degraded = _agy_schema_drop(ms)
+                schema_f.write_text(json.dumps(lite, ensure_ascii=False), encoding="utf-8")
+                log.warning("agy 不收这份格式（%s），去掉 %s 再交", _head(run["err"], 2)[:200], degraded)
+                continue
+            bad = _agy_fail("agy", run, f"{hint} 可调大")
+            if bad:
+                raise BackendError(bad)
+            n += 1
+            conv = run["parsed"].get("session_id") or conv
+            so = run["result"].get("structured_output")
+            notes = []
+            if isinstance(so, dict):
+                args = wf_submit.coerce(schema, wf_submit.from_model(schema, so))
+                args, notes = wf_submit.repair(schema, args)
+                errs = wf_submit.validate(schema, args)
+            else:
+                args = so
+                errs = ["没有交出结构化结果（按格式结束这一轮的那一步没交上）"]
+                if run["denied"]:
+                    errs.append("有操作被拒，这一轮被中断：" + "；".join(run["denied"][:3]))
+            tries.append({"try": n, "errors": errs, "arguments": args, **({"repaired": notes} if notes else {})})
+            if not errs:
+                result = args
+                break
+            extra = [h for h in (wf_submit.wrong_level_hint(schema, args), wf_submit.swallow_hint(schema, args)) if h]
+            to_text = wf_submit.to_model_text(schema, "\n".join(errs[:10] + extra))
+            feedback = ("上一次交的结果不符合格式，改掉下面这些，再按格式交一次完整结果（不是只交改动的部分）：\n"
+                        + to_text)
+            # 续不上会话（没拿到 conversation_id）就从头问，原提示词带上
+            text = feedback if conv else f"{base_text}\n\n{feedback}"
+    finally:
+        LAST_USAGE["value"] = _agy_usage(runs, _time.time() - t0, slug)
+        LAST_USAGE["value"]["tries"] = len(tries)
+        if degraded:
+            LAST_USAGE["value"]["schema_dropped"] = degraded
+        if agentic:
+            LAST_USAGE["value"]["note"] = AGY_WEAK_NOTE
+        bad_rows = [t for t in tries if t["errors"]]
+        if bad_rows:
+            # 交错过的留一份（SubmitChannel.close 搬到 data/submit_fails），同 MCP 提交工具
+            try:
+                with open(ch.log, "a", encoding="utf-8") as f:
+                    for t in bad_rows:
+                        f.write(json.dumps(t, ensure_ascii=False, default=str) + "\n")
+            except OSError:
+                pass
+    if result is None:
+        last = tries[-2:]
+        why = "；".join("、".join(t["errors"][:3]) for t in last) or "没有交"
+        raise BackendError(f"agy 没有按格式提交（交错 {len(tries)} 次：{why}）。"
+                           f"最后的回复：{_head((runs[-1]['parsed'].get('response') or '')[-1500:], 6)[:600] if runs else ''}")
+    if project is not None:
+        repo_mode = agentic.get("sandbox") == REPO_SANDBOX
+        diff = _snapshot_diff(before, _tree_snapshot(project, git=repo_mode))
+        if diff:
+            raise BackendError(f"agy（{'只读看代码' if repo_mode else '只读验收'}）改动了项目文件：{diff}")
+    return result
+
+
 BATCHMGR_URL = os.environ.get("BATCHMGR_URL", "http://127.0.0.1:8010")
 
 
@@ -908,7 +1393,8 @@ class MuseClient(_CLIBackend):
 
 
 _BACKENDS = {"claude": ClaudeCLIClient(), "zcode": ZCodeClient(),
-             "goose": GooseCLIClient(), "codex": CodexCLIClient(), "muse": MuseClient()}
+             "goose": GooseCLIClient(), "codex": CodexCLIClient(), "agy": AgyCLIClient(),
+             "muse": MuseClient()}
 
 
 class RouterClient:
@@ -1284,6 +1770,9 @@ def submit_call(prompt, system, model, schema, agentic=None, max_tries=3, timeou
     只支持 claude：原来的工具照旧，额外多一个 submit。不经 RouterClient：不计入引擎的
     调用预算、没有 fallback（同 claude_agentic）。没交、或交错 max_tries 次，报 BackendError，
     信息里带最后几次的格式错误。
+
+    cli:agy 不挂 submit 工具，改用 agy 的 --json-schema（结构化输出），交错了用 --conversation 续同一会话重交，
+    总次数同样不超过 max_tries；agentic 的权限靠 --settings，见 _agy_submit / _agy_settings。
     """
     from . import wf_submit
     r = route(model)
@@ -1298,13 +1787,13 @@ def submit_call(prompt, system, model, schema, agentic=None, max_tries=3, timeou
             raise BackendError(f"muse：{e}") from None
         LAST_USAGE["value"] = usage
         return result
-    if r.backend is None or r.backend.name not in ("claude", "goose", "codex"):
-        raise CapabilityError(f"按格式提交只支持 cli:claude、cli:goose 和 cli:codex，收到 {model}")
+    if r.backend is None or r.backend.name not in ("claude", "goose", "codex", "agy"):
+        raise CapabilityError(f"按格式提交只支持 cli:claude、cli:goose、cli:codex 和 cli:agy，收到 {model}")
     backend = r.backend
     if backend.use_wsl():
         raise BackendError("按格式提交还不支持经 WSL 调")
-    if agentic and backend.name not in ("claude", "codex"):
-        raise BackendError(f"agentic 只支持 cli:claude 和 cli:codex，收到 {model}")
+    if agentic and backend.name not in ("claude", "codex", "agy"):
+        raise BackendError(f"agentic 只支持 cli:claude、cli:codex 和 cli:agy，收到 {model}")
     if backend.name == "goose":
         from . import gsbatch
         if via == "batchmgr" or not gsbatch._zai_key():
@@ -1314,7 +1803,7 @@ def submit_call(prompt, system, model, schema, agentic=None, max_tries=3, timeou
             LAST_USAGE["value"] = usage
             return result
     ask = ("\n\n结果必须调用 submit 工具提交（参数就是结果本身，格式由工具定义）。"
-           + wf_submit.shape_hint(schema) +
+           + wf_submit.shape_hint(wf_submit.model_schema(schema)) +     # 字段名跟 submit 工具上的一致（summary 叫 overview）
            "不要把结果写在回复里。提交成功后不要再输出任何内容。")
     ch = wf_submit.SubmitChannel(schema, max_tries)
     LAST_USAGE["value"] = None
@@ -1334,7 +1823,23 @@ def submit_call(prompt, system, model, schema, agentic=None, max_tries=3, timeou
             # 提示词从标准输入给：长参考文本（如 133KB 的重构分析）当命令行参数会超过单个参数 128KB 的上限（E2BIG）
             cmd = [ClaudeCLIClient.binary(), "-p", "--output-format", "json",
                    *ch.claude_args(servers or None)]
-            if agentic:
+            project, before = None, None
+            if agentic and agentic.get("sandbox") == REPO_SANDBOX:
+                # 会议看代码：cwd 是代码目录；内置工具只开 Read/Grep/Glob/Bash，Bash 只放只读命令，
+                # dontAsk：没放行的一律拒（不会停下来问）；Edit/Write 再显式拒一次。跑完比对代码目录
+                cwd = agentic["cwd"]
+                timeout = agentic.get("timeout", 600)
+                env = _agentic_env(cwd, False)
+                project, before = Path(cwd), _tree_snapshot(cwd, git=True)
+                prompt = _repo_where(Path(cwd).resolve()) + prompt
+                cmd += ["--permission-mode", "dontAsk",
+                        "--max-turns", str(agentic.get("max_turns", 40)),
+                        "--append-system-prompt", system or DEFAULT_SYSTEM,
+                        "--tools", ",".join((*REPO_READ_TOOLS, "Bash")),
+                        "--disallowed-tools", *REPO_DENY_TOOLS,
+                        "--allowed-tools", *(agentic.get("allowed_tools") or repo_read_tools()),
+                        wf_submit.CLAUDE_TOOL]
+            elif agentic:
                 cwd = agentic["cwd"]
                 timeout = agentic.get("timeout", 600)
                 env = _agentic_env(cwd, agentic.get("venv"))
@@ -1347,9 +1852,13 @@ def submit_call(prompt, system, model, schema, agentic=None, max_tries=3, timeou
                 timeout = timeout or _setting("DSL_CLAUDE_TIMEOUT", "claude_timeout", DEFAULT_TIMEOUT)
                 env = _agentic_env(cwd, False)
                 # 纯问答：内置工具全关，只剩 submit；轮数留给交错重交
-                cmd += ["--tools", "", "--max-turns", str(max_tries + 2),
+                # 交成单项的宽限次数不计入 max_tries，轮数要够它用
+                cmd += ["--tools", "", "--max-turns", str(2 * max_tries + 2),
                         "--system-prompt", system or DEFAULT_SYSTEM,
                         "--allowed-tools", wf_submit.CLAUDE_TOOL]
+            # 关掉工具延迟加载：submit 一开始就在，不用先搜（真跑里 haiku 把加载工具的参数
+            # {"command": "select:mcp__wf__submit"} 交给了 submit，白白算一次交错）
+            env = dict(env, ENABLE_TOOL_SEARCH="false")
             name = claude_endpoint(name, env)
             if name:
                 cmd += ["--model", name]
@@ -1360,6 +1869,10 @@ def submit_call(prompt, system, model, schema, agentic=None, max_tries=3, timeou
                 result, out = ch.run(cmd, cwd, env, prompt + ask, timeout, "claude", grace=30)
             finally:
                 LAST_USAGE["value"] = _usage(_last_json(getattr(ch, "stdout", "")), cost_log, _time.time() - t0)
+            if project is not None:
+                diff = _snapshot_diff(before, _tree_snapshot(project, git=True))
+                if diff:
+                    raise BackendError(f"claude（只读看代码）改动了项目文件：{diff}")
         elif backend.name == "codex":
             # agentic：在 cwd 里干活，权限由 codex 沙箱管（workspace-write 只能写 cwd）；否则只读、空目录
             project, before, network, where = None, None, None, ""
@@ -1367,7 +1880,12 @@ def submit_call(prompt, system, model, schema, agentic=None, max_tries=3, timeou
                 cwd, sandbox = agentic["cwd"], agentic.get("sandbox") or "workspace-write"
                 timeout = agentic.get("timeout", 600)
                 env = _agentic_env(cwd, agentic.get("venv"))
-                if sandbox == "project-read-only":
+                if sandbox == REPO_SANDBOX:
+                    # 会议看代码：cwd 就是代码目录，codex 的 read-only 沙箱（不能写任何地方），跑完比对
+                    project, sandbox = Path(cwd), "read-only"
+                    before = _tree_snapshot(project, git=True)
+                    where = _repo_where(project.resolve())
+                elif sandbox == "project-read-only":
                     # 验收：codex 的工作目录换成空的临时目录（可写，放 pytest 的临时文件），项目目录不在可写范围
                     project, cwd = Path(cwd), ch.dir / "qa_scratch"
                     cwd.mkdir(exist_ok=True)
@@ -1406,9 +1924,13 @@ def submit_call(prompt, system, model, schema, agentic=None, max_tries=3, timeou
                 if event_log is not None:
                     LAST_USAGE["value"]["event_log"] = str(event_log)
             if project is not None:
-                diff = _snapshot_diff(before, _tree_snapshot(project))
+                repo_mode = agentic.get("sandbox") == REPO_SANDBOX
+                diff = _snapshot_diff(before, _tree_snapshot(project, git=repo_mode))
                 if diff:
-                    raise BackendError(f"codex（只读验收）改动了项目文件：{diff}")
+                    raise BackendError(f"codex（{'只读看代码' if repo_mode else '只读验收'}）改动了项目文件：{diff}")
+        elif backend.name == "agy":
+            # agy 不挂 MCP 提交工具：--json-schema 强制结构化输出，交错了续同一会话重交（见 _agy_submit）
+            return _agy_submit(ch, r.model, prompt, system, schema, agentic, max_tries, timeout)
         else:
             from . import gsbatch
             provider = _text_setting("DSL_GOOSE_PROVIDER", "goose_provider") or "zai_low"
@@ -1436,7 +1958,7 @@ def submit_call(prompt, system, model, schema, agentic=None, max_tries=3, timeou
                    "--system", system or DEFAULT_SYSTEM, "-i", "-"]
             result, out = ch.run(cmd, ch.dir, env, prompt + ask, timeout, "goose")
         if result is None:
-            tries = ch.errors()
+            tries = [t for t in ch.errors() if t.get("errors")]     # 修好收下的那几条不算
             why = (f"交错 {len(tries)} 次：" + "；".join("、".join(t["errors"][:3]) for t in tries[-2:])
                    if tries else "没有调用 submit")
             raise BackendError(f"{backend.name} 没有按格式提交（{why}）。输出末尾：{_head(out[-1500:], 8)[:600]}")

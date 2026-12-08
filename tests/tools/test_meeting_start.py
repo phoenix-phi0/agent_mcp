@@ -185,7 +185,8 @@ def test_server(tmp):
     entries = {e['entry']: e for e in ts.list_entries(demo)}
     check(entries['meeting.zs']['params'] == [
         {'name': 'topic', 'required': True, 'default': None}, {'name': 'attendees', 'required': True, 'default': None},
-        {'name': 'background', 'required': False, 'default': '无'}, {'name': 'moderator', 'required': False, 'default': 'MODERATOR'}],
+        {'name': 'background', 'required': False, 'default': '无'}, {'name': 'moderator', 'required': False, 'default': 'MODERATOR'},
+        {'name': 'repo', 'required': False, 'default': ''}, {'name': 'repo_timeout', 'required': False, 'default': ''}],
         '入口列表带上 meeting.zs 的参数声明（必填、默认值）')
     check(entries['run_meeting.zs']['params'] == [], '没声明参数的入口 params 为空')
     code, _, out = call(runs, 'POST', '/api/start', {'entry': 'meeting.zs', 'mode': 'auto'})

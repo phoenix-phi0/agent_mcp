@@ -31,6 +31,94 @@ MUSE = "muse"
 EXTERNAL = (HUMAN, MUSE)     # 不调模型、停下等外部交结果的执行者
 
 
+# 会议看代码：流程变量 meeting_repo 有值（meeting.zs 的入口参数 repo 设进来）时，这次运行里调模型的步骤
+# （会议的发言、追问、主持判断、结论）都改成在这个目录里只读的 agentic：cli:claude / cli:codex / cli:agy 用
+# llm_router.REPO_SANDBOX（claude 只给 Read/Grep/Glob 和只读 Bash，codex read-only 沙箱，agy deny write_file(*)
+# 只放只读命令；跑完比对目录，改了报错），任务后面加一句 REPO_HINT。别的模型（goose、GLM 等）照旧纯问答，
+# 也不加那句。人、Muse、机器人不受影响。没设 meeting_repo 时什么都不变。
+# 超时：流程变量 meeting_repo_timeout（入口参数 repo_timeout）> 环境变量 DSL_MEETING_REPO_TIMEOUT > 600 秒。
+MEETING_REPO_VAR = "meeting_repo"
+MEETING_REPO_TIMEOUT = 600
+REPO_HINT = "可以在 {repo} 里只读查看代码、跑只读命令来核实，不要改任何文件；引用代码时写 文件:行"
+_REPO_PROVIDERS = ("claude", "codex", "agy")
+ENGINE_ROOT = Path(__file__).resolve().parents[2]
+
+
+def check_repo(raw, workdir):
+    """入口参数 repo → 校验过的绝对路径。相对路径按工作目录（workflow_demo）算；不许 ~、/、家目录、
+    含凭据的目录（tools.zcode_tool.check_workdir），而且要在 agent_mcp 仓库（ENGINE_ROOT）下面。"""
+    from tools.zcode_tool import UnsafeWorkdirError, check_workdir
+    text = str(raw or "").strip()
+    if not text:
+        raise DSLError("repo 是空的")
+    if text.startswith("~"):
+        raise DSLError(f"repo 不能用 ~（{text}）：写 agent_mcp 下的目录，相对 workflow_demo 或绝对路径")
+    path = Path(text)
+    if not path.is_absolute():
+        path = Path(workdir) / path
+    try:
+        resolved = Path(check_workdir(path))
+    except UnsafeWorkdirError as e:
+        raise DSLError(f"repo 不能用：{e}") from None
+    root = ENGINE_ROOT.resolve()
+    if resolved != root and root not in resolved.parents:
+        raise DSLError(f"repo 要在 {root} 下面：{resolved}")
+    return resolved
+
+
+def meeting_repo(engine):
+    """流程变量 meeting_repo 有值 → 校验过的绝对路径；没值 None。"""
+    expand = getattr(engine, "expand", None)
+    if expand is None:
+        return None
+    raw = expand("{" + MEETING_REPO_VAR + " 或}")
+    if not isinstance(raw, str) or not raw.strip() or "{" in raw:
+        return None
+    return check_repo(raw, engine.workdir)
+
+
+def _meeting_timeout(engine):
+    import os
+    raw = engine.expand("{meeting_repo_timeout 或}")
+    src = "repo_timeout"
+    if not isinstance(raw, str) or not raw.strip() or "{" in raw:
+        raw, src = os.environ.get("DSL_MEETING_REPO_TIMEOUT") or "", "DSL_MEETING_REPO_TIMEOUT"
+    if not str(raw).strip():
+        return MEETING_REPO_TIMEOUT
+    try:
+        value = int(str(raw).strip())
+    except ValueError:
+        raise DSLError(f"{src} 要是 60–3600 的整数秒：{raw!r}") from None
+    if not 60 <= value <= 3600:
+        raise DSLError(f"{src} 要是 60–3600 的整数秒：{value}")
+    return value
+
+
+def _repo_agentic(engine, model):
+    """meeting_repo 有值、模型是 cli:claude / codex / agy → 只读看代码的 agentic；否则 None。"""
+    repo = meeting_repo(engine)
+    if repo is None:
+        return None
+    try:
+        spec = config.parse_model(model)
+    except (ValueError, config.ModelNameError):
+        return None
+    if spec.channel != "cli" or spec.provider not in _REPO_PROVIDERS:
+        return None
+    from tools.llm_router import REPO_SANDBOX, repo_read_tools
+    return {"cwd": repo, "allowed_tools": repo_read_tools() if spec.provider == "claude" else [],
+            "timeout": _meeting_timeout(engine), "max_turns": 40, "venv": False, "mcp_tools": [],
+            "sandbox": REPO_SANDBOX}
+
+
+def _repo_task(profile, task):
+    """只读看代码的步骤：任务后面加一句 REPO_HINT；别的原样。"""
+    agentic = profile.get("agentic") or {}
+    if agentic.get("sandbox") != "repo-read-only":
+        return task
+    return f"{task}\n{REPO_HINT.format(repo=agentic['cwd'])}"
+
+
 def card_executor(workdir, name):
     """不走 load_agent 的快速判断（受控运行决定停不停时用）：卡在、而且 model 是 human / muse 就返回它，否则 None。"""
     roots = [Path(workdir) / "agents", Path(__file__).resolve().parents[2] / "tools/dslagent/agent_profiles"]
@@ -82,8 +170,8 @@ def load_agent(engine, name, model_override=None, command=None):
     if effort is not None and model != HUMAN:
         if not isinstance(effort, str) or effort not in _EFFORTS:
             raise DSLError(f"agent「{name}」effort 无效：{effort}")
-        if not model.startswith(("cli:claude/", "cli:codex/", "platform:")) or "@" in model:
-            raise DSLError(f"agent「{name}」只有 cli:claude、cli:codex 和 platform 模型支持独立 effort 配置")
+        if not model.startswith(("cli:claude/", "cli:codex/", "cli:agy/", "platform:")) or "@" in model:
+            raise DSLError(f"agent「{name}」只有 cli:claude、cli:codex、cli:agy 和 platform 模型支持独立 effort 配置")
         model += "@" + effort
     if model_override:
         if not isinstance(model_override, str) or not model_override.strip():
@@ -149,10 +237,12 @@ def load_agent(engine, name, model_override=None, command=None):
                                                              "mcp_tools", "sandbox", "min_reads"}:
             raise DSLError(f"agent「{name}」agentic 只能写 cwd、allowed_tools、timeout、max_turns、venv、mcp_tools、"
                            f"sandbox、min_reads")
-        is_codex = model.startswith("cli:codex")
+        is_agy = model.startswith("cli:agy")
+        # agy 跟 codex 一样写 sandbox（workspace-write / project-read-only），权限由 llm_router 换成 agy 的 --settings
+        is_codex = model.startswith("cli:codex") or is_agy
         is_muse = model in ("cli:muse", MUSE)
         if not (model.startswith("cli:claude") or is_codex or is_platform or is_muse):
-            raise DSLError(f"agent「{name}」agentic 目前只支持 cli:claude、cli:codex、cli:muse 和 platform 模型（现在是 {model}）")
+            raise DSLError(f"agent「{name}」agentic 目前只支持 cli:claude、cli:codex、cli:agy、cli:muse 和 platform 模型（现在是 {model}）")
         if is_muse and (agentic.get("allowed_tools") or agentic.get("mcp_tools") or "sandbox" in agentic
                         or "min_reads" in agentic):
             # Muse 是轮询 mbatch 的执行端，工具和权限在它自己那边，编排管不到
@@ -164,11 +254,11 @@ def load_agent(engine, name, model_override=None, command=None):
         if is_codex:
             # codex 的权限由它的系统级沙箱管：写 sandbox，不写 allowed_tools；探针 / 审查还没接
             if agentic.get("allowed_tools") or agentic.get("mcp_tools"):
-                raise DSLError(f"agent「{name}」codex 的 agentic 用 sandbox 管权限，不写 allowed_tools、mcp_tools")
+                raise DSLError(f"agent「{name}」codex / agy 的 agentic 用 sandbox 管权限，不写 allowed_tools、mcp_tools")
             if agentic.get("sandbox", "workspace-write") not in CODEX_SANDBOXES:
                 raise DSLError(f"agent「{name}」agentic.sandbox 只能是 {' / '.join(CODEX_SANDBOXES)}")
         elif "sandbox" in agentic and not is_platform:
-            raise DSLError(f"agent「{name}」sandbox 只给 cli:codex 用；claude 用 allowed_tools")
+            raise DSLError(f"agent「{name}」sandbox 只给 cli:codex、cli:agy 用；claude 用 allowed_tools")
         if data.get("tools"):
             raise DSLError(f"agent「{name}」agentic 和 tools 不能同时写")
         root = engine.workdir.resolve()
@@ -218,6 +308,11 @@ def load_agent(engine, name, model_override=None, command=None):
                    "timeout": timeout, "max_turns": turns, "venv": venv, "mcp_tools": list(mcp_tools)}
         if is_codex:
             agentic["sandbox"] = (data["agentic"].get("sandbox") or "workspace-write")
+        if is_agy:
+            # agy 没有系统级沙箱，shell 命令要逐条放行：流程变量 test_cmd 有值就交给 llm_router 放行它
+            test_cmd = engine.expand("{test_cmd 或 }")
+            if isinstance(test_cmd, str) and test_cmd.strip() and "{" not in test_cmd:
+                agentic["test_cmd"] = test_cmd.strip()
         min_reads = data["agentic"].get("min_reads", 0)
         if "min_reads" in data["agentic"] and not is_platform:
             raise DSLError(f"agent「{name}」min_reads 只给 platform 模型用（按会话里的工具调用计数）")
@@ -234,6 +329,11 @@ def load_agent(engine, name, model_override=None, command=None):
         if path.stat().st_size > 64 * 1024:
             raise DSLError(f"agent「{name}」技能文件超过 64 KB：{rel}")
         parts.append(f"【技能 {rel}】\n{path.read_text(encoding='utf-8')}")
+    if model != MUSE and not is_platform:
+        # 会议看代码（流程变量 meeting_repo）：换成只读的 agentic，卡上原来的 agentic 也让位（只读更安全）
+        repo_agentic = _repo_agentic(engine, model)
+        if repo_agentic is not None:
+            agentic = repo_agentic
     return {"name": name, "model": model, "tools": data.get("tools", []),
             "packages": data.get("packages", []), "rounds": rounds,
             "system": "\n\n".join(parts), "agentic": agentic,
@@ -377,13 +477,14 @@ def _uses_submit(engine, profile, fmt):
             or profile["model"] in EXTERNAL or profile["model"] == CMD):
         return False
     spec = config.parse_model(profile["model"])
-    return spec.channel == "cli" and spec.provider in ("claude", "goose", "codex", "muse")
+    return spec.channel == "cli" and spec.provider in ("claude", "goose", "codex", "agy", "muse")
 
 
 def describe(engine, name, task, context=None, model=None, node=None, fmt=None, notes=None, previous=None,
              command=None):
     """不调用，只给出这一步会怎么调：外部自己执行时照这个拼请求（prompt 里带格式）。"""
     profile = load_agent(engine, name, model, command=command)
+    task = _repo_task(profile, task)
     out = {"card": name, "model": profile["model"], "agentic": bool(profile.get("agentic")),
            "system": profile["system"],
            "prompt": _prompt(task, context, node, fmt, notes=notes, previous=previous),
@@ -393,7 +494,10 @@ def describe(engine, name, task, context=None, model=None, node=None, fmt=None, 
     if profile["model"] == CMD:
         out.update(command=profile["command"], args=profile["args"])
     agentic = profile.get("agentic")
-    if agentic:
+    if agentic and agentic.get("sandbox") == "repo-read-only":
+        # 会议看代码：目录可能在工作目录外（如 agent_mcp 本身），给绝对路径；只读，没有测试命令
+        out.update(repo=str(agentic["cwd"]), sandbox=agentic["sandbox"])
+    elif agentic:
         # 人工交代码用（workflow_ctl.submit_files）：这一步在哪个目录干活、用不用项目 venv、测试命令
         root = engine.workdir.resolve()
         out["cwd"] = Path(agentic["cwd"]).relative_to(root).as_posix() or "."
@@ -408,6 +512,7 @@ def call_agent(engine, name, task, context=None, model=None, node=None, fmt=None
                command=None):
     # command：节点写了「指令」。换成别的卡（人、AI）来做这一步时用不到它
     profile = load_agent(engine, name, model, command=command)
+    task = _repo_task(profile, task)
     for pack in profile["packages"]:
         if not _NAME.fullmatch(pack):
             raise DSLError(f"agent「{name}」动词包名无效：{pack}")
@@ -419,6 +524,8 @@ def call_agent(engine, name, task, context=None, model=None, node=None, fmt=None
     # 给编排过程记录用：这次实际用的模型和方式
     submit = _uses_submit(engine, profile, fmt)
     engine._wf_last_call = {"model": profile["model"], "agentic": bool(profile.get("agentic"))}
+    if (profile.get("agentic") or {}).get("sandbox") == "repo-read-only":
+        engine._wf_last_call["repo"] = str(profile["agentic"]["cwd"])
     if profile.get("cost") is not None:
         engine._wf_last_call["cost"] = profile["cost"]
     if fmt:

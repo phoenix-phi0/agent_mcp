@@ -1,0 +1,18 @@
+{
+  "model": "cli:agy/gemini-4-neon",
+  "effort": "medium",
+  "cost": 2,
+  "category": "验收",
+  "description": "验收员（中档，Gemini 4 Neon，经 Antigravity CLI，项目只读）。按清单读代码和命令输出，逐条判满足、不满足或未验证，每条给依据（文件:行和原文，或命令输出原文）和把握；格式 accept_check。和 Claude、GPT、Muse 工程师都不是同一家模型。只读靠权限规则加跑完比对项目文件（改了直接判失败），不是系统级沙箱。",
+  "packages": [],
+  "skills": [
+    "skills/code_review.md"
+  ],
+  "agentic": {
+    "cwd": "work/{project}",
+    "sandbox": "project-read-only",
+    "timeout": 1800,
+    "max_turns": 60,
+    "venv": true
+  }
+}

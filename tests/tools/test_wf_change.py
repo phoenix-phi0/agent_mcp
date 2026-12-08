@@ -195,7 +195,7 @@ def test_entry(tmp):
 def test_cards():
     from verbs.workflow import _agents as ag
     e = DSLEngine(client=ScriptClient([]), workdir=ROOT / 'workflow_demo', verbose=False)
-    for name in ('ARCHITECT', 'ARCHITECT_GPT'):
+    for name in ('ARCHITECT', 'ARCHITECT_GPT', 'ARCHITECT_GEMINI'):
         prof = ag.load_agent(e, name)
         check('改已有项目的改动方案' in prof['system'], f'{name} 带改动方案的技能（change.md）')
     for fmt in ('change_plan', 'baseline'):

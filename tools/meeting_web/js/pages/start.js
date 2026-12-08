@@ -32,6 +32,9 @@ export function mount(container, ctx) {
 
     const topic = h('input', { id: 'topic', type: 'text', name: 'topic', required: true, placeholder: '这场会要讨论什么' });
     const background = h('textarea', { id: 'background', name: 'background', rows: 3, placeholder: '背景（可不填）' });
+    // 代码目录（可选）：填了，参会的 AI 发言、主持人判断和写结论时都能在这里只读看代码（meeting.zs 的 repo）
+    const repo = h('input', { id: 'repo', type: 'text', name: 'repo',
+      placeholder: '代码目录（可不填）：AI 只读看这里的代码，相对 workflow_demo 或绝对路径' });
     const poolBox = h('div', { id: 'card-pool' });
     const emptyBox = h('div', { class: 'attendee-empty-box' });
     const list = h('ul', { id: 'attendee-list' });
@@ -115,6 +118,8 @@ export function mount(container, ctx) {
       };
       const bg = background.value.trim();
       if (bg) vars.background = bg;
+      const rp = repo.value.trim();
+      if (rp) vars.repo = rp;
       submitting = true;
       submit.disabled = true;
       clearMessage();
@@ -135,6 +140,8 @@ export function mount(container, ctx) {
       topic,
       h('label', { for: 'background' }, '背景'),
       background,
+      h('label', { for: 'repo' }, '代码目录'),
+      repo,
       h('h2', null, '参会者（按发言顺序）'),
       h('div', { class: 'start-cols' },
         h('div', null, h('h3', null, '可选的角色卡'), poolBox),

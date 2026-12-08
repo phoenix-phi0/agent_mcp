@@ -182,11 +182,15 @@ def test_astra_architect(tmp):
     check(prof['model'].startswith('cli:codex/gpt-6.2-astra') and not prof['tools'] and prof['agentic'] is None,
           f'ARCHITECT_GPT 能加载：Astra（{prof["model"]}）、不带工具（只交 JSON）')
     a = json.loads((agents / 'ARCHITECT/agent.json').read_text(encoding='utf-8'))
-    g = json.loads((agents / 'ARCHITECT_GPT/agent.json').read_text(encoding='utf-8'))
-    same = g['skills'] == a['skills'] and all(
-        (agents / 'ARCHITECT' / f).read_text(encoding='utf-8') == (agents / 'ARCHITECT_GPT' / f).read_text(encoding='utf-8')
-        for f in ['SOUL.md'] + a['skills'])
-    check(same, 'SOUL.md 和技能跟 ARCHITECT 一字不差（改那边忘了改这边就报）')
+    for copy_card in ('ARCHITECT_GPT', 'ARCHITECT_GEMINI'):
+        g = json.loads((agents / copy_card / 'agent.json').read_text(encoding='utf-8'))
+        same = g['skills'] == a['skills'] and all(
+            (agents / 'ARCHITECT' / f).read_text(encoding='utf-8') == (agents / copy_card / f).read_text(encoding='utf-8')
+            for f in ['SOUL.md'] + a['skills'])
+        check(same, f'{copy_card} 的 SOUL.md 和技能跟 ARCHITECT 一字不差（改那边忘了改这边就报）')
+    gm = ag.load_agent(e, 'ARCHITECT_GEMINI')
+    check(gm['model'] == 'cli:agy/gemini-4-carbon@medium' and not gm['tools'] and gm['agentic'] is None,
+          f'ARCHITECT_GEMINI 能加载：Gemini 4 Carbon@medium（{gm["model"]}）、不带工具（只交 JSON）')
     demo = copy(tmp)
     (demo / 'run_pm.zs').write_text(entry('ARCHITECT_GPT,ARCHITECT_GLM'), encoding='utf-8')
     c = client([arch('v1'), speech('这是我的架构', agree=True)])
