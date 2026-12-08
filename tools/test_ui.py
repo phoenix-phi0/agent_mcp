@@ -13,6 +13,8 @@
 的是界面意图，不该把路径写死进去。
 """
 
+import re
+
 from .ui import parse, validate, compile_ui, UiSyntaxError
 
 _passed = 0
@@ -504,14 +506,23 @@ def test_order_narrow():
     css = compile_ui("界面 自定义 甲\n  文案 x\n结束\n", backend="vue",
                      fields={})["result"]["files"]["style.css"]
     check("样式表有窄屏那段 @media", "@media (max-width:640px)" in css, True)
-    narrow = css[css.index("@media (max-width:640px)"):]
-    check("窄屏：导航不换行横滚、横排里的区域占整行（堆叠）、表格横滚、网格单列",
-          all(x in narrow for x in ("flex-wrap:nowrap; overflow-x:auto",
-                                    "> .region", "flex:1 1 100% !important",
-                                    ".table-wrap { overflow-x:auto", "grid-template-columns:1fr !important")),
+    base, _, narrow = css.partition("@media (max-width:640px) {")
+    narrow = narrow.partition("\n}")[0]
+    nav_rules = re.findall(r"^[ \t]*(?:nav\b|\.app-nav\b)[^{}]*\{([^{}]*)\}", base + narrow, re.M)
+    check("窄屏：导航可换行、各项不折行且顶栏不横滚，横排堆叠、表格横滚、网格单列",
+          ("nav { padding:8px 12px 6px; }" in narrow
+           and any("flex-wrap:wrap" in rule for rule in nav_rules)
+           and any("flex:none; white-space:nowrap" in rule for rule in nav_rules)
+           and all("overflow-x:auto" not in rule and "overflow-x:scroll" not in rule
+                   and "flex-wrap:nowrap" not in rule for rule in nav_rules)
+           and all(x in narrow for x in ("> .region", "flex:1 1 100% !important",
+                                         ".table-wrap > table { min-width:560px; }",
+                                         "grid-template-columns:1fr !important"))
+           and bool(re.search(r"\.table-wrap\s*\{[^}]*overflow-x:auto", base))),
           True)
-    check("宽屏规则没动：@media 前面 nav、.row 还是原样",
-          ("nav {\n  display:flex; gap:8px; align-items:center;\n  padding:12px 20px 0;" in css,
+    check("宽屏：@media 前面 nav 可换行，.row 样式照旧",
+          ("nav {\n  display:flex; flex-wrap:wrap; flex:none; gap:4px 8px; align-items:center;\n"
+           "  padding:12px 20px 0;" in base,
            ".row { display:flex; gap:12px; align-items:flex-start; }" in css), (True, True))
 
 

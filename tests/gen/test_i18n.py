@@ -186,7 +186,9 @@ def main() -> int:
             n_i18n = sorted(f.name for f in (proj / "web").glob("i18n.*"))
             check(not n_i18n, f"{src} 副本没有 i18n.*.js：{n_i18n}")
             for f in sorted((proj / "web").rglob("*")):
-                if f.is_file() and f.name != "vue.global.prod.js":
+                if f.is_file() and f.name not in (
+                        "vue.global.prod.js", "vue-flow-core.iife.js",
+                        "vue-flow-core.css", "dagre.min.js"):
                     got[f"{src}/{f.relative_to(proj / 'web')}"] = sha(f.read_bytes())
         a2 = ROOT / "app2"
         ents = ent_parse((a2 / "ui" / "表单.entity").read_text(encoding="utf-8"))

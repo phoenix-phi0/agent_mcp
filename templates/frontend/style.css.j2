@@ -8,7 +8,10 @@
     三处踩过的坑，改之前先读注释：CSS 特异性两处、flex 简写一处。 -#}
 :root {
   --bg:#faf9f7; --panel:#fff; --line:#e6e2dc;
-  --ink:#2b2825; --dim:#8a827a; --accent:#6b5b95;
+  --ink:#2b2825; --accent:#6b5b95;
+  --dim:#70675f; /* 白底 5.53:1，页面底 5.26:1，教师顶栏 5.02:1 */
+  --muted:#645d55; /* 白底 6.48:1，页面底 6.16:1，教师顶栏 5.89:1 */
+  --teacher-accent:#995607; /* 白字 5.69:1，页面底 5.41:1，教师顶栏 5.17:1 */
   --user:#eef1f8; --tool:#f5f2ed; --ok:#3d7a4e; --no:#a8443c;
 }
 * { box-sizing:border-box; }
@@ -19,6 +22,11 @@ body {
   height:100vh; overflow:hidden;
 }
 #app { height:100vh; display:flex; flex-direction:column; }
+#app > main { flex:1; min-height:0; display:flex; flex-direction:column; }
+.sr-only {
+  position:absolute; width:1px; height:1px; margin:0;
+  overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap;
+}
 
 /* 引擎为「多个界面」生成的切换条，在 .screen 外面自成一行。
 
@@ -30,8 +38,14 @@ body {
    「切到」的 .ui 就再也切不了界面——nav 是它唯一的入口。该由引擎判断的
    事不要写死在样式表里。 */
 nav {
-  display:flex; gap:8px; align-items:center;
+  display:flex; flex-wrap:wrap; flex:none; gap:4px 8px; align-items:center;
   padding:12px 20px 0; background:var(--panel);
+}
+nav > *, nav a, nav button, .nav-side > *, .nav-user > * {
+  flex:none; white-space:nowrap; max-width:100%;
+}
+nav a, nav button, .nav-side-h, .nav-user-name, .nav-badge {
+  overflow:hidden; text-overflow:ellipsis;
 }
 nav a {
   padding:5px 12px; border:1px solid var(--line); background:var(--panel);
@@ -42,9 +56,9 @@ nav a.active { background:var(--accent); color:#fff; border-color:var(--accent);
 
 /* 顶部导航（项目编译时算出来的那条，见 gen/project.py 的 compute_nav）。
    跟上面那个 nav 共用样式，只多一点：退出登录推到最右边。 */
-.app-nav { display:flex; gap:8px; align-items:center; }
+.app-nav { display:flex; flex-wrap:wrap; gap:4px 8px; align-items:center; }
 /* 「侧 管理」的那组：推到右边，前面一个灰色组名，跟学习者的页面隔开 */
-.nav-side { display:flex; gap:8px; align-items:center; padding-left:12px; border-left:1px solid var(--line); }
+.nav-side { display:flex; flex-wrap:wrap; gap:4px 8px; align-items:center; padding-left:12px; border-left:1px solid var(--line); }
 .nav-side-h { font-size:12px; color:var(--muted); }
 /* 退出登录是 button（它是动作不是跳转），这里把它压成跟导航项一样的样子 */
 .app-nav .nav-logout {
@@ -54,7 +68,7 @@ nav a.active { background:var(--accent); color:#fff; border-color:var(--accent);
 }
 .app-nav .nav-logout:hover { background:var(--tool); color:var(--ink); }
 /* 开着登录时顶栏右边：显示名、改密码、退出 */
-.nav-user { display:flex; gap:8px; align-items:center; margin-left:auto; padding-left:12px; }
+.nav-user { display:flex; flex-wrap:wrap; gap:4px 8px; align-items:center; margin-left:auto; padding-left:12px; }
 .nav-user-name { font-size:13px; color:var(--muted); }
 /* 多人模式下这是哪一端（/auth/me 的 badge）。教师端整条顶栏换个颜色，一眼
    看得出不是学生的页面 */
@@ -62,15 +76,15 @@ nav a.active { background:var(--accent); color:#fff; border-color:var(--accent);
   font-size:12px; font-weight:600; padding:3px 10px; border-radius:10px;
   background:var(--accent); color:#fff;
 }
-nav.nav-role-teacher { background:#fbf3e6; border-bottom:2px solid #b4690e; padding-bottom:10px; }
-nav.nav-role-teacher .nav-badge { background:#b4690e; }
+nav.nav-role-teacher { background:#fbf3e6; border-bottom:2px solid var(--teacher-accent); padding-bottom:10px; }
+nav.nav-role-teacher .nav-badge { background:var(--teacher-accent); }
 /* 非主页面（教师端）顶栏右边的「打开学生端」：没登录时它推到最右，有账号区时跟在后面 */
 .nav-home { margin-left:auto; padding-left:12px; font-size:12px; }
 .nav-user + .nav-home { margin-left:0; }
-.nav-home a { color:var(--muted); }
+.nav-home a { display:block; color:var(--muted); }
 /* 登录页上方：这是哪一端 */
-.page-end { max-width:360px; margin:24px auto 0; font-size:15px; font-weight:600; color:#b4690e; text-align:center; }
-nav.nav-role-teacher a.active { background:#b4690e; border-color:#b4690e; }
+.page-end { max-width:360px; margin:24px auto 0; font-size:15px; font-weight:600; color:var(--teacher-accent); text-align:center; }
+nav.nav-role-teacher a.active { background:var(--teacher-accent); border-color:var(--teacher-accent); }
 .nav-user .nav-logout {
   background:none; border:1px solid transparent; color:var(--muted); cursor:pointer;
   font:inherit; font-size:13px; padding:4px 10px; border-radius:4px;
@@ -81,6 +95,7 @@ nav.nav-role-teacher a.active { background:#b4690e; border-color:#b4690e; }
 .nav-subject {
   font:inherit; font-size:13px; padding:3px 6px; border:1px solid var(--line);
   border-radius:4px; background:#fff; color:var(--ink); margin-left:auto;
+  overflow:hidden; text-overflow:ellipsis;
 }
 .nav-user .nav-subject { margin-left:0; }
 .app-nav .nav-subject + .nav-user-name, .app-nav .nav-subject + .nav-logout { margin-left:0; }
@@ -93,7 +108,8 @@ nav.nav-role-teacher a.active { background:#b4690e; border-color:#b4690e; }
    z-index 压过浮层（.overlay 是 100）：浮层里保存失败时提示得让人看见，
    不然只会觉得点了没反应。 */
 .toast {
-  position:fixed; left:50%; bottom:28px; transform:translateX(-50%);
+  position:fixed; left:50%; bottom:calc(var(--toast-bar-offset, 16px) + 12px);
+  transform:translateX(-50%);
   max-width:min(560px, 90vw); padding:10px 18px; border-radius:6px;
   font-size:14px; line-height:1.5; cursor:pointer; z-index:200;
   box-shadow:0 4px 16px rgba(0,0,0,.18); word-break:break-word;
@@ -137,11 +153,14 @@ nav.nav-role-teacher a.active { background:#b4690e; border-color:#b4690e; }
 
 /* 顶栏底栏要排除掉：它们自带 12px 20px，而这条写在后面、特异性相同，
    会把垂直内边距抹成 0——同一个元素 class="group row bar-top" 两条都命中。 */
-.region, .group:not(.bar-top):not(.bar-bottom) { padding:0 20px; }
+.region, .group:not(.bar-top):not(.bar-bottom), .screen > .copy, .screen > .dyn { padding:0 20px; }
 .group h3, .region-h {
   font-size:12px; color:var(--dim); margin:12px 0 6px; font-weight:600;
 }
 .row { display:flex; gap:12px; align-items:flex-start; }
+.group.row { flex-wrap:wrap; }
+.group.row > h3 { flex:0 0 100%; }
+.group.row:has(> .field):not(.bar-top):not(.bar-bottom) { align-items:flex-end; }
 .col { display:flex; flex-direction:column; }
 .grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
 .grow { flex:1; min-height:0; }
@@ -179,6 +198,7 @@ nav.nav-role-teacher a.active { background:#b4690e; border-color:#b4690e; }
 
 /* 表单控件 */
 .field { display:flex; flex-direction:column; gap:5px; margin-bottom:10px; }
+.group.row > .field { margin-bottom:0; }
 .lbl { font-size:13px; color:var(--dim); }
 .req { color:var(--no); margin-left:3px; }
 input, textarea, select {
@@ -195,9 +215,12 @@ textarea { resize:none; min-height:46px; max-height:180px; border-radius:8px; }
    写成三个长属性而不是简写 flex:1 1 0：jsdom 的 getComputedStyle 不
    展开 flex 简写，读 flexGrow 永远是 0，测试里看着像没生效。真浏览器
    两种等价，但测不出来的规则没法验。 */
-.field > input, .field > textarea, .field > select {
+.field > input:not([type=checkbox]), .field > textarea, .field > select {
   flex-grow:1; flex-shrink:1; flex-basis:0; min-width:0;
 }
+
+.field-switch { flex-direction:row; align-items:center; justify-content:flex-start; }
+.field-switch > input { flex:none; margin:0; }
 
 .radios { display:flex; flex-wrap:wrap; gap:10px; }
 .opt { display:flex; align-items:center; gap:5px; font-size:14px; }
@@ -212,8 +235,9 @@ textarea { resize:none; min-height:46px; max-height:180px; border-radius:8px; }
 .btn:disabled { opacity:.45; cursor:default; }
 .btn-primary {
   background:var(--accent); color:#fff; border-color:var(--accent);
-  border-radius:8px; padding:0 20px; align-self:stretch;
+  border-radius:8px; padding:5px 20px; align-self:flex-end;
 }
+.bar-bottom .btn-primary { padding:0 20px; align-self:stretch; }
 /* 主按钮悬停：上面 .btn:hover 把底色换成浅米色，特异性（类+伪类）比
    .btn-primary 高，主按钮一悬停就成了米底白字，几乎看不见——做题页的
    「开始」「作答」鼠标一放上去就像没了。真浏览器截图才看出来，jsdom 不悬停。 */
@@ -235,8 +259,7 @@ textarea { resize:none; min-height:46px; max-height:180px; border-radius:8px; }
 
 /* 「文案」：底部那行提示 */
 .copy {
-  max-width:760px; margin:6px auto 0; font-size:12px;
-  color:var(--dim); padding:0 20px;
+  max-width:760px; margin:6px 0 0; font-size:12px; color:var(--dim);
 }
 .bar-bottom .copy { margin:0; padding:0; }
 
@@ -296,7 +319,22 @@ textarea { resize:none; min-height:46px; max-height:180px; border-radius:8px; }
 
 table { width:100%; border-collapse:collapse; }
 th, td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--line); }
-th { font-size:12px; color:var(--dim); }
+th { font-size:12px; color:var(--dim); white-space:nowrap; }
+
+/* 遮罩随内容滚动，阴影固定在两端。只有该侧还有内容可滚时才露出阴影。 */
+.table-wrap {
+  --table-bg:var(--bg);
+  position:relative; /* 让绝对定位的读屏表头也受表格滚动容器约束。 */
+  overflow-x:auto; max-width:100%;
+  background:
+    linear-gradient(to right, var(--table-bg) 35%, transparent) left center / 32px 100% local,
+    linear-gradient(to left, var(--table-bg) 35%, transparent) right center / 32px 100% local,
+    radial-gradient(farthest-side at left, rgba(43,40,37,.24), transparent) left center / 12px 100% scroll,
+    radial-gradient(farthest-side at right, rgba(43,40,37,.24), transparent) right center / 12px 100% scroll;
+  background-color:var(--table-bg);
+  background-repeat:no-repeat;
+}
+.card .table-wrap, .overlay-box .table-wrap { --table-bg:var(--panel); }
 
 /* 浮层：遮罩铺满视口，面板居中。
 
@@ -323,10 +361,9 @@ th { font-size:12px; color:var(--dim); }
    （见 layout.j2 的「样式(node, false)」），所以这里不用 !important。 */
 .overlay-box { max-height:88vh; overflow-y:auto; overscroll-behavior:contain; }
 .overlay-h { margin:0; font-size:15px; font-weight:600; color:var(--ink); }
-/* 浮层里的按钮靠右，跟对话框的习惯一致。.btn-primary 在别处是
-   align-self:stretch（底栏里要跟输入框等高），浮层里不需要。 */
-.overlay-box .btn { align-self:auto; }
-.overlay-box > .btn { margin-left:auto; }
+/* 浮层直属按钮靠右。 */
+.overlay-box .btn:not(.btn-primary) { align-self:auto; }
+.overlay-box > .btn { align-self:auto; margin-left:auto; }
 .overlay-box .copy { max-width:none; margin:0; padding:0; }
 .overlay-box .group, .overlay-box .region { padding:0; }
 
@@ -368,7 +405,7 @@ tr.row-locked td { opacity:.55; }
 .kg-layer { width:100%; height:100%; position:relative; }
 .kg-layer.shaded { background:rgba(214,203,186,.28); }
 .kg-layer-t { position:absolute; left:12px; top:50%; transform:translateY(-50%); font-size:12px; color:#a89f93; white-space:nowrap; }
-.kg-legend { font-size:11px; color:#8a827a; margin:6px 0 0 8px; }
+.kg-legend { font-size:11px; color:var(--dim); margin:6px 0 0 8px; }
 /* 科技树卡片：状态图标 + 名字 + 说明行 + 进度条。写在最后，覆盖前面小方块的样式 */
 .kg-node {
   display:flex; flex-direction:column; justify-content:center; align-items:stretch; gap:4px;
@@ -378,7 +415,7 @@ tr.row-locked td { opacity:.55; }
 .kg-head .kg-label { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .kg-ico { flex:none; width:16px; height:16px; display:inline-flex; align-items:center; justify-content:center; font-size:14px; line-height:1; }
 .kg-ico:empty { display:none; }
-.kg-sub { font-size:11px; color:#8a827a; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.kg-sub { font-size:11px; color:var(--dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .kg-bar { height:4px; border-radius:2px; background:#ece7df; overflow:hidden; }
 .kg-bar > i { display:block; height:100%; background:#4a7a8c; }
 .vue-flow__node.kg-done .kg-node { background:#4a7a8c; border-color:#4a7a8c; }
@@ -418,8 +455,8 @@ tr.row-locked td { opacity:.55; }
 /* 卡片收紧到 150×52 */
 .kg-node { padding:6px 10px; gap:3px; }
 
-/* 窄屏（手机，≤640px）：只在这里改，宽屏一条不动。
-   - 导航不换行，放不下就横向滚动（6–7 个界面一行挤不下，换行会把顶栏撑成两三行）；
+/* 窄屏（手机，≤640px）：
+   - 顶栏沿用默认换行规则，各项内部仍保持单行；
    - 「横排」里的区域、子布局、表格、字段改成一个占一整行——两栏上下堆叠、表单
      字段竖排。用换行（flex-wrap）而不是 flex-direction:column：按钮那种横排
      （「去处」「下一步」）照旧一行排，放不下才折。「比」「宽」是内联 style，
@@ -427,11 +464,7 @@ tr.row-locked td { opacity:.55; }
    - 表格容器横向滚动，表格不压到比 560px 窄（不然每格挤成一两个字一行）；
    - 两侧留白、卡片、浮层收小。 */
 @media (max-width:640px) {
-  nav, .app-nav {
-    flex-wrap:nowrap; overflow-x:auto; overflow-y:hidden;
-    padding:8px 12px 6px; -webkit-overflow-scrolling:touch; scrollbar-width:thin;
-  }
-  nav > *, .nav-side > *, .nav-user > * { flex:none; white-space:nowrap; }
+  nav { padding:8px 12px 6px; }
   .row:not(.bar-top):not(.bar-bottom) { flex-wrap:wrap; }
   .row:not(.bar-top):not(.bar-bottom) > .region,
   .row:not(.bar-top):not(.bar-bottom) > .layout,
@@ -440,12 +473,10 @@ tr.row-locked td { opacity:.55; }
     flex:1 1 100% !important; width:auto !important; max-width:100%; min-width:0;
   }
   .grid { grid-template-columns:1fr !important; }
-  .table-wrap { overflow-x:auto; max-width:100%; -webkit-overflow-scrolling:touch; }
   .table-wrap > table { min-width:560px; }
   .bar-top, .bar-bottom { padding:8px 12px; }
-  .region, .group:not(.bar-top):not(.bar-bottom) { padding:0 12px; }
+  .region, .group:not(.bar-top):not(.bar-bottom), .screen > .copy, .screen > .dyn { padding:0 12px; }
   .stream { padding:16px 12px; }
-  .copy { padding:0 12px; }
   .group.card:not(.bar-top):not(.bar-bottom) {
     width:calc(100% - 16px); margin:12px auto 8px; padding:16px;
   }
@@ -457,7 +488,8 @@ tr.row-locked td { opacity:.55; }
 .row-acts .btn { white-space:nowrap; }
 /* —— 界面多语言（可选声明）：顶栏语言切换 + 日文字体栈。开 i18n 的项目才
    生成这一段；html[lang="ja"] 时日文字体排在前面，中文回退不变。 —— */
-.nav-lang { display:inline-flex; align-items:center; gap:2px; margin-left:10px; }
+.nav-lang { display:inline-flex; align-items:center; gap:2px; }
+.nav-lang > * { flex:none; white-space:nowrap; }
 .nav-lang a { padding:3px 6px; border:none; background:none; font-size:13px;
   color:var(--dim); cursor:pointer; }
 .nav-lang a.on { color:var(--ink); font-weight:600; text-decoration:underline; }
@@ -468,28 +500,25 @@ tr.row-locked td { opacity:.55; }
 html[lang="ja"] body { font-family:-apple-system,"Hiragino Kaku Gothic ProN",
   "Hiragino Sans","Yu Gothic Medium","Yu Gothic","Meiryo","Noto Sans CJK JP",
   "Microsoft YaHei",sans-serif; }
-/* 教师端顶栏项多，加上语言切换、日文长文案后中等宽度放不下，文字会被挤成两行：
-   这个宽度段里收紧间距、不折行，再放不下就顶栏自己横向滚（同窄屏的做法）。
-   只作用于教师端顶栏；640px 以下仍走上面的窄屏规则，够宽时保持原样。 */
+/* 中等宽度的教师端顶栏收紧间距和字号，剩余空间不足时仍然换行。 */
 @media (min-width:641px) and (max-width:1799px) {
-  nav.nav-role-teacher { gap:3px; padding-left:8px; padding-right:8px; overflow-x:auto; overflow-y:hidden; scrollbar-width:thin; }
-  nav.nav-role-teacher > *, nav.nav-role-teacher .nav-side > *, nav.nav-role-teacher .nav-user > * { flex:none; white-space:nowrap; }
+  nav.nav-role-teacher { column-gap:3px; padding-left:8px; padding-right:8px; }
   nav.nav-role-teacher a { padding:4px 5px; font-size:12px; }
-  nav.nav-role-teacher .nav-side, nav.nav-role-teacher .nav-user { gap:3px; padding-left:5px; }
+  nav.nav-role-teacher .nav-side, nav.nav-role-teacher .nav-user { column-gap:3px; padding-left:5px; }
   nav.nav-role-teacher .nav-badge { padding:3px 6px; }
-  nav.nav-role-teacher .nav-user-name { font-size:12px; }
-  nav.nav-role-teacher .nav-subject { font-size:12px; }
-  nav.nav-role-teacher .nav-logout { font-size:12px; padding:4px; }
+  nav.nav-role-teacher .nav-user-name, nav.nav-role-teacher .nav-subject { font-size:12px; }
+  nav.nav-role-teacher .nav-user .nav-logout { font-size:12px; padding:4px; }
   nav.nav-role-teacher .nav-lang { margin-left:3px; }
   nav.nav-role-teacher .nav-lang a { padding:3px 2px; }
   nav.nav-role-teacher .nav-home { padding-left:3px; }
-  html[lang="ja"] nav.nav-role-teacher { letter-spacing:-.02em; }
+  html[lang="ja"] nav.nav-role-teacher { column-gap:2px; letter-spacing:-.02em; }
   html[lang="ja"] nav.nav-role-teacher .nav-side-h { display:none; }
-  html[lang="ja"] nav.nav-role-teacher .nav-user-name { max-width:48px; overflow:hidden; text-overflow:ellipsis; }
+  html[lang="ja"] nav.nav-role-teacher .nav-user-name { max-width:48px; }
   html[lang="ja"] nav.nav-role-teacher .nav-subject { padding:3px 2px; }
-  html[lang="ja"] nav.nav-role-teacher { gap:2px; }
   html[lang="ja"] nav.nav-role-teacher a { padding:4px 3px; }
-  html[lang="ja"] nav.nav-role-teacher .nav-side, html[lang="ja"] nav.nav-role-teacher .nav-user { gap:2px; padding-left:3px; }
+  html[lang="ja"] nav.nav-role-teacher .nav-side, html[lang="ja"] nav.nav-role-teacher .nav-user {
+    column-gap:2px; padding-left:3px;
+  }
 }
 <% endif %>
 <% if has_mono is defined and has_mono %>
@@ -501,6 +530,7 @@ html[lang="ja"] body { font-family:-apple-system,"Hiragino Kaku Gothic ProN",
 /* 「列 … 不折行」：短列不被长文本列挤成竖排（K190） */
 .cell-nowrap { white-space:nowrap; }
 <% endif %>
+.cell-short { white-space:nowrap; }
 <% if has_markdown %>
 .markdown { white-space:normal; }
 .markdown pre { white-space:pre; overflow-x:auto; font-family:monospace; }

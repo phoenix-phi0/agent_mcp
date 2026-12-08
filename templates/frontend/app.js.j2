@@ -145,6 +145,24 @@ const _app = createApp({
     // 放在所有条件块外面：下面的 return 无条件导出 notice，定义在
     // has_endpoints 里的话，没有后端的界面（编辑器预览）直接白屏。
     const notice = ref(null);
+    const toast = ref(null);
+    function positionToast() {
+      if (!toast.value) return;
+      // 底栏也可能在布局内部。用顶部坐标，连同它下方的留白一起避开。
+      let offset = 0;
+      for (const bar of document.querySelectorAll(".screen .bar-bottom")) {
+        const rect = bar.getBoundingClientRect();
+        if (rect.height && rect.top < window.innerHeight && rect.bottom > 0) {
+          offset = Math.max(offset, window.innerHeight - rect.top);
+        }
+      }
+      if (offset) toast.value.style.setProperty("--toast-bar-offset", offset + "px");
+      else toast.value.style.removeProperty("--toast-bar-offset");
+    }
+    Vue.onMounted(positionToast);
+    Vue.onUpdated(positionToast);
+    window.addEventListener("resize", positionToast);
+    Vue.onUnmounted(() => window.removeEventListener("resize", positionToast));
     let noticeTimer = null;
     function showNotice(text, kind) {
       notice.value = { text: <% if i18n_langs %>tmsg(text)<% else %>String(text)<% endif %>, kind: kind || "ok" };
@@ -379,7 +397,16 @@ const _app = createApp({
       list.push(...arr);
       Vue.nextTick(() => { const el = streamEls[name]; if (el) el.scrollTop = el.scrollHeight; });
     }
-<% if has_markdown %><% include "markdown.js.j2" %><% endif %>
+<% if has_markdown %>
+    const renderMarkdown = (() => {
+<% include "markdown.js.j2" %>
+      return markdown;
+    })();
+    function markdown(value) {
+      // The screen name occupies heading level 1. The renderer escapes raw HTML.
+      return renderMarkdown(value).replace(/<(\/?)h1>/g, '<$1h2>');
+    }
+<% endif %>
     function getPath(obj, path) {
       return path.split(".").reduce((o, k) => (o == null ? o : o[k]), obj);
     }
@@ -872,6 +899,13 @@ const _app = createApp({
       };
       try {
         const r = await _submitTo(name, drop, payload<% if has_files %>, myFiles<% endif %>);
+        // 服务端拒绝（结果里带 error，比如 409 用户名已存在）：和抛异常
+        // 一样恢复输入、不关浮层。错误提示 applyResponse 已经显示过一次，
+        // 这里不再弹，避免重复。
+        if (r && r.error) {
+          restore();
+          return r;
+        }
 <% if has_overlays %>
         // 请求成功才关浮层：失败时留着，用户能看到错误、也能改了重试
         if (closeAfter) closeOverlay();
@@ -903,8 +937,19 @@ const _app = createApp({
       if (ep) {
         const resp = await postTo(ep, { action: name, form: payload || form.value }, withFiles);
         if (drop) drop();
-        applyResponse(resp);
-        return;
+        // 带 error 的响应：浮层保持打开。applyResponse 看到 overlay: null 会
+        // 先关浮层，submitTo 随后恢复输入也晚了——浮层已经关了。所以这里
+        // 把 overlay 键拿掉再交给 applyResponse（只拿掉这一份拷贝，resp
+        // 原样返回给 submitTo，由它看 r.error 恢复输入；错误提示照旧由
+        // applyResponse 显示一次）。overlay 是名字时也一样拿掉：出错时
+        // 不换浮层，留在当前浮层里改了重试。
+        if (resp && resp.error && "overlay" in resp) {
+          const { overlay: _overlay, ...rest } = resp;
+          applyResponse(rest);
+        } else {
+          applyResponse(resp);
+        }
+        return resp;
       }
       if (drop) drop();
       console.log("submit", name, payload || form.value);
@@ -1513,7 +1558,7 @@ const _app = createApp({
 <% endif %>
     }
 <% endif %>
-    return {<% if has_markdown %> markdown,<% endif %> route, params, forms, form, rowsOf, lists, notice, nav, PAGE, AUTH_SCREENS, current<% if i18n_langs %>, i18nLang, switchLang<% endif %><% if has_me %>, me<% endif %><% if has_subject_switch %>, switchSubject<% endif %>, visible, busy, pending, go, isHref, hrefOf, targetOf, reset, onSubmit, onAction, onRow, onKey, grow, screens<% if home_logout %>, onHome<% endif %><% if has_enter %>, enterKey<% endif %><% if has_files %>, files, pickFile, setFileEl<% endif %><% if has_row_remote %>, onRowRemote<% endif %><% if has_msg_actions %>, msgActions, onMsgAction<% endif %><% if has_overlays %>, openOverlay, showOverlay, closeOverlay<% endif %><% if has_shared_state %>, shared, setStreamEl, pushMessages, getPath<% endif %><% if has_endpoints or has_to_actions %>, submitTo, clearFields<% endif %><% if has_graphs %>, graphOf, onGraphNode<% endif %> };
+    return {<% if has_markdown %> markdown,<% endif %> route, params, forms, form, rowsOf, lists, notice, toast, nav, PAGE, AUTH_SCREENS, current<% if i18n_langs %>, i18nLang, switchLang<% endif %><% if has_me %>, me<% endif %><% if has_subject_switch %>, switchSubject<% endif %>, visible, busy, pending, go, isHref, hrefOf, targetOf, reset, onSubmit, onAction, onRow, onKey, grow, screens<% if home_logout %>, onHome<% endif %><% if has_enter %>, enterKey<% endif %><% if has_files %>, files, pickFile, setFileEl<% endif %><% if has_row_remote %>, onRowRemote<% endif %><% if has_msg_actions %>, msgActions, onMsgAction<% endif %><% if has_overlays %>, openOverlay, showOverlay, closeOverlay<% endif %><% if has_shared_state %>, shared, setStreamEl, pushMessages, getPath<% endif %><% if has_endpoints or has_to_actions %>, submitTo, clearFields<% endif %><% if has_graphs %>, graphOf, onGraphNode<% endif %> };
   },
   template: `
 {#- 顶部导航。两种来路：
@@ -1528,7 +1573,7 @@ const _app = createApp({
     （模式按钮在顶栏），但任何没用「切到」的 .ui 就再也切不了界面了。
     该由引擎判断的事不要写死在样式表里。 -#}
 <% if nav %>
-    <nav class="app-nav" v-if="!AUTH_SCREENS.includes(current.name)">
+    <nav class="app-nav" aria-label="主导航" v-if="!AUTH_SCREENS.includes(current.name)">
       <a v-for="n in nav" :key="n.target"
          :class="{ active: n.group.includes(current.name) }"
          href="#" @click.prevent="go(n.target)">{{ n.label }}</a>
@@ -1552,7 +1597,7 @@ const _app = createApp({
 <% elif not has_goto and screens|length > 1 %>
 {#- 「侧 管理」的界面不跟学习者的页面混排：左边是没写「侧」的，写了的按
     组名归到右边一组，前面一个组名（「管理」）。只是位置分开，不是权限。 -#}
-    <nav v-if="current.name !== '登录' && current.name !== '注册'" :class="[PAGE.role ? 'nav-role-' + PAGE.role : ''<% if has_me %>, me.role ? 'nav-role-' + me.role : ''<% endif %>]">
+    <nav aria-label="主导航" v-if="current.name !== '登录' && current.name !== '注册'" :class="[PAGE.role ? 'nav-role-' + PAGE.role : ''<% if has_me %>, me.role ? 'nav-role-' + me.role : ''<% endif %>]">
 {#- 这是哪一端（「教师端」）：按端拆出来的页面（/teacher）一直显示；多人模式下
     没拆页面时看登录的人（auth_me 的 badge） -#}
 <% if has_me %>
@@ -1598,28 +1643,31 @@ const _app = createApp({
 <% endif %>
     </nav>
 <% endif %>
+    <main>
+      <h1 class="sr-only">{{ current.name }}</h1>
 <% if has_lang_switch %>
 {#- 登录页没有导航（登录/注册在 AUTH_SCREENS 里，上面的导航整个不渲染），
     语言切换单独画一份：只改本机 localStorage，不调接口——登录后 applyLang
     以账号 lang 为准（auth_me 的 lang）。 -#}
-    <div v-if="AUTH_SCREENS.includes(current.name)" class="auth-lang"><span class="nav-lang"><a href="#" :class="{ on: i18nLang === 'zh' }" @click.prevent="switchLang('zh')">中文</a><span class="nav-lang-sep">/</span><a href="#" :class="{ on: i18nLang === 'ja' }" @click.prevent="switchLang('ja')">日本語</a></span></div>
+      <div v-if="AUTH_SCREENS.includes(current.name)" class="auth-lang"><span class="nav-lang"><a href="#" :class="{ on: i18nLang === 'zh' }" @click.prevent="switchLang('zh')">中文</a><span class="nav-lang-sep">/</span><a href="#" :class="{ on: i18nLang === 'ja' }" @click.prevent="switchLang('ja')">日本語</a></span></div>
 <% endif %>
 {#- 登录页上没有顶栏：按端拆出来的页面在登录框上面标一句是哪一端 -#}
-    <div v-if="PAGE.badge && (current.name === '登录' || current.name === '注册')" class="page-end">{{ PAGE.badge }}</div>
-    <% for screen_node in screens %>
-    <form v-if="current.name === '<%= screen_node.name %>'" class="screen" @submit.prevent="onSubmit">
-      <% for c in screen_node.body() %><%= 节点(c) %><% endfor %>
-    </form>
+      <div v-if="PAGE.badge && (current.name === '登录' || current.name === '注册')" class="page-end">{{ PAGE.badge }}</div>
+      <% for screen_node in screens %>
+      <form v-if="current.name === '<%= screen_node.name %>'" class="screen" @submit.prevent="onSubmit">
+        <% for c in screen_node.body() %><%= 节点(c) %><% endfor %>
+      </form>
 {#- 浮层渲染在 <form> 之外：嵌在表单里的话，浮层内的提交按钮会连带触发
     外层表单的 submit。 -#}
-    <% for o in screen_node.overlays() %>
-    <template v-if="current.name === '<%= screen_node.name %>'"><%= 节点(o) %></template>
-    <% endfor %>
-    <% endfor %>
+      <% for o in screen_node.overlays() %>
+      <template v-if="current.name === '<%= screen_node.name %>'"><%= 节点(o) %></template>
+      <% endfor %>
+      <% endfor %>
 {#- 提示条：保存成功、后端报错，总得让人看见。放在所有界面外面——它跟
     当前是哪个界面无关，而且嵌在 form 里的话切界面会连提示一起消失。 -#}
-    <div v-if="notice" :class="['toast', notice.kind === 'no' ? 'toast-no' : 'toast-ok']"
-         @click="notice = null">{{ notice.text }}</div>
+      <div v-if="notice" ref="toast" :class="['toast', notice.kind === 'no' ? 'toast-no' : 'toast-ok']"
+           @click="notice = null">{{ notice.text }}</div>
+    </main>
   `
 });
 <% if has_graphs %>
@@ -1650,4 +1698,12 @@ _app.component("ZsPoll", {
   template: "<span hidden></span>",
 });
 <% endif %>
+// 按实际显示值判断，也覆盖链接标题和用勾号显示的布尔列。
+function markShortCells(row) {
+  for (const cell of row.cells) {
+    if (cell.classList.contains("row-acts")) continue;
+    cell.classList.toggle("cell-short", Array.from(cell.textContent).length <= 8);
+  }
+}
+_app.directive("cell-short", { mounted: markShortCells, updated: markShortCells });
 _app.mount("#app");

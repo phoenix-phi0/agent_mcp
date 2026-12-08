@@ -62,6 +62,19 @@ ROOT = Path(__file__).resolve().parent.parent
 VUE_LOCAL = ROOT / "app2" / "assets" / "vue.global.prod.js"
 VUE_CDN = "https://unpkg.com/vue@3/dist/vue.global.prod.js"
 
+# 节点图用的库，和 VUE_LOCAL / VUE_CDN 一个做法：生成时把 html 里的 CDN
+# 地址换成本地文件；文件只在真的用到了（生成的 html 里出现过这个 CDN
+# 地址）才复制进 web/；本地文件不在时保留 CDN 地址并给一条提示。
+GRAPH_JS_LOCAL = ROOT / "app2" / "assets" / "vue-flow-core.iife.js"
+GRAPH_JS_CDN = "https://unpkg.com/@vue-flow/core@1.48.2/dist/vue-flow-core.iife.js"
+GRAPH_CSS_LOCAL = ROOT / "app2" / "assets" / "vue-flow-core.css"
+GRAPH_CSS_CDN = "https://unpkg.com/@vue-flow/core@1.48.2/dist/style.css"
+DAGRE_LOCAL = ROOT / "app2" / "assets" / "dagre.min.js"
+DAGRE_CDN = "https://cdnjs.cloudflare.com/ajax/libs/dagre/0.8.5/dagre.min.js"
+GRAPH_LIBS = ((GRAPH_JS_LOCAL, GRAPH_JS_CDN),
+              (GRAPH_CSS_LOCAL, GRAPH_CSS_CDN),
+              (DAGRE_LOCAL, DAGRE_CDN))
+
 # 不预建 sessions/：会话只在脚本用到时才写，写的时候自己建目录。增删改查
 # 的项目从头到尾用不到它，预建出来只是个让人疑惑的空目录。
 SUBDIRS = ("entities", "queries", "routes", "ui", "web")
@@ -626,6 +639,7 @@ def build(root: Path, entry: str = "", title: str = "") -> list:
     title = title or root.name
     pages = split_pages(screens, roles)
     results = []
+    graph_used = set()  # 生成的 html 里出现过 CDN 地址的本地库文件名
     for page in pages:
         r = compile_ui(page["screens"], backend="vue", fields=field_table(entities),
                        require_bind=True,
@@ -658,6 +672,11 @@ def build(root: Path, entry: str = "", title: str = "") -> list:
         got = dict(r["result"]["files"])
         if VUE_LOCAL.is_file():
             got["index.html"] = got["index.html"].replace(VUE_CDN, f"./{VUE_LOCAL.name}")
+        for local, cdn in GRAPH_LIBS:
+            if cdn in got["index.html"]:
+                graph_used.add(local.name)
+                if local.is_file():
+                    got["index.html"] = got["index.html"].replace(cdn, f"./{local.name}")
         if page["main"]:
             files.update(got)
             continue
@@ -678,6 +697,13 @@ def build(root: Path, entry: str = "", title: str = "") -> list:
         shutil.copy2(VUE_LOCAL, web / VUE_LOCAL.name)
     else:
         lines.append("  [提示] 没有本地 Vue，页面从 CDN 加载，断网会白屏")
+    for local, cdn in GRAPH_LIBS:
+        if local.name not in graph_used:
+            continue
+        if local.is_file():
+            shutil.copy2(local, web / local.name)
+        else:
+            lines.append(f"  [提示] 没有本地 {local.name}，页面从 CDN 加载，断网时节点图用不了")
     import json
     if routes:
         files[PAGES_FILE] = json.dumps(routes, ensure_ascii=False, indent=1) + "\n"
