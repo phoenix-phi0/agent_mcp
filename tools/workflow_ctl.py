@@ -49,7 +49,10 @@ _MODES = ("step", "auto")
 _CARD = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 _RULE = re.compile(r"^[\w\-·.]{1,80}\*?$")
 _CTL_LOCKS = threading.local()
-_ACTOR = re.compile(r"(?:viewer|workflow_ctl|mcp:[\w.\-]{1,64})")
+# 来源：viewer（查看器）、workflow_ctl（经 MCP）、mcp:<执行端>（如 mcp:muse）；
+# 按人登录 / 用自己的口令调 MCP 时后面带名字：viewer:张三、workflow_ctl:张三（名字规则见 tools/trace_users.py）；
+# 调用时自报的名字（MCP 的 who 参数，不核对）用 ~：workflow_ctl~张三
+_ACTOR = re.compile(r"(?:(?:viewer|workflow_ctl)(?:[:~][^\W\d_][\w.\-]{0,31})?|mcp:[\w.\-]{1,64})")
 
 
 class WorkflowPause(BaseException):

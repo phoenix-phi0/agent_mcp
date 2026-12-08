@@ -18,21 +18,25 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools.wf_submit import coerce, shape_hint, validate, wrong_level_hint  # noqa: E402
+from tools.wf_submit import (coerce, from_model, model_schema, repair, shape_hint, swallow_hint,  # noqa: E402
+                             to_model_text, validate, wrong_level_hint)
 
 SCHEMA = json.loads(Path(os.environ["WF_SCHEMA"]).read_text(encoding="utf-8"))
+# 模型看到的格式：summary 改叫 overview（见 wf_submit.MODEL_NAMES）；交上来先改回原名再校验
+SHOWN = model_schema(SCHEMA)
 OUT = Path(os.environ["WF_OUT"])
 LOG = Path(os.environ.get("WF_LOG") or str(OUT) + ".log")
 MAX_TRIES = int(os.environ.get("WF_MAX_TRIES") or 3)
 TRIES = [0]
+WRONG_LEVEL = [0]     # 交成数组里一项的次数：不计入 TRIES，最多再宽限 MAX_TRIES 次
 
 TOOL = {
     "name": "submit",
-    "description": ("提交这一步的结果。结果只能通过这个工具交，参数必须符合格式；" + shape_hint(SCHEMA) +
+    "description": ("提交这一步的结果。结果只能通过这个工具交，参数必须符合格式；" + shape_hint(SHOWN) +
                     "格式不对会返回具体错误，改了再交。提交成功后任务就结束了，不要再输出别的。"),
     # 有的模型接口不收顶层的 if/then/allOf 之类（工具参数要求是普通对象 schema）：
     # 声明给模型的去掉这些，校验仍按完整格式来，条件规则不满足时照样回错误
-    "inputSchema": {k: v for k, v in SCHEMA.items()
+    "inputSchema": {k: v for k, v in SHOWN.items()
                     if k not in ("if", "then", "else", "allOf", "anyOf", "oneOf", "not")},
 }
 
@@ -63,14 +67,30 @@ def _call(mid, params):
         _text(mid, f"交错 {MAX_TRIES} 次，不再接受提交。", True)
         return
     # 数组 / 对象字段写成了 JSON 字符串（Claude 常见）：解开再校验，不算交错
-    args = coerce(SCHEMA, params.get("arguments"))
+    args = coerce(SCHEMA, from_model(SCHEMA, params.get("arguments")))
     errors = validate(SCHEMA, args)
     if errors:
+        # 后面的参数被吞进了某个字符串字段（结尾标签写错）：切出来，切完对了就收，不算交错
+        fixed, notes = repair(SCHEMA, args)
+        fixed = coerce(SCHEMA, fixed)
+        if notes and not validate(SCHEMA, fixed):
+            _log({"try": TRIES[0], "errors": [], "repaired": notes, "arguments": args})
+            args, errors = fixed, []
+    if errors:
+        hint = wrong_level_hint(SCHEMA, args)
+        if hint and WRONG_LEVEL[0] < MAX_TRIES:
+            # 交成了数组里的一项：说清楚，这次不算次数（另有上限，免得无限交单项）
+            WRONG_LEVEL[0] += 1
+            _log({"try": TRIES[0], "errors": errors, "wrong_level": True, "arguments": args})
+            _text(mid, to_model_text(SCHEMA, hint + "这次不算交错次数，把全部项放进数组、带齐最外层字段，一次交完。"
+                                     "\n格式不对，没有提交：\n- " + "\n- ".join(errors)), True)
+            return
+        hint = hint or swallow_hint(SCHEMA, args)
         TRIES[0] += 1
         _log({"try": TRIES[0], "errors": errors, "arguments": args})
         left = MAX_TRIES - TRIES[0]
-        hint = wrong_level_hint(SCHEMA, args)
-        _text(mid, (hint + "\n" if hint else "") + "格式不对，没有提交：\n- " + "\n- ".join(errors)
+        # 错误信息里的字段名换成模型看到的（summary → overview）
+        _text(mid, to_model_text(SCHEMA, (hint + "\n" if hint else "") + "格式不对，没有提交：\n- " + "\n- ".join(errors))
               + (f"\n改正后再调用 submit（还能再交 {left} 次）。" if left else "\n次数用完，这一步失败。"), True)
         return
     tmp = OUT.with_name(OUT.name + ".tmp")

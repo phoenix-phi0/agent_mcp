@@ -282,6 +282,7 @@ select.f-in { width: auto; min-width: 150px; max-width: 100%; }
   <div class="live" id="live-bar" hidden>
     <button type="button" id="back-list" class="run-view-only">← 运行列表</button>
     <span class="dot" id="live-dot"></span><span class="hint" id="live-msg">连接中…</span>
+    <span class="hint" id="who-am-i" hidden></span>
     <label class="hint run-view-only" for="run-pick">运行</label>
     <select class="btn run-view-only" id="run-pick"></select>
     <label class="hint run-view-only"><input type="checkbox" id="follow" checked> 跟随进行中的节点</label>
@@ -466,6 +467,25 @@ select.f-in { width: auto; min-width: 150px; max-width: 100%; }
     return waitInfo(pd && (step == null || pd.step === step) ? pd.reason : null, t._muse, step != null ? step : pd && pd.step);
   }
   var SRC_TXT = { auto: "自动", execute: "外部指定执行", external: "外部提交结果" };
+  // 谁做的：viewer:张三 → 张三；viewer → 查看器（不具名）；workflow_ctl:张三 → 张三（MCP）；
+  // workflow_ctl → MCP（不具名）；mcp:muse → muse；自报的名字（workflow_ctl~张三）→ 张三（自报）
+  function whoTxt(a) {
+    if (!a) return "";
+    var t = String(a).indexOf("~");
+    if (t > 0) return a.slice(t + 1) + "（自报）";
+    var i = String(a).indexOf(":"), src = i < 0 ? a : a.slice(0, i), name = i < 0 ? "" : a.slice(i + 1);
+    if (src === "viewer") return name || "查看器（不具名）";
+    if (src === "workflow_ctl") return name ? name + "（MCP）" : "MCP（不具名）";
+    return name || a;
+  }
+  var CONFIRM_TXT = { submit: "交结果", run: "执行", note: "加说明", approve: "通过", reject: "打回" };
+  function confirmLine(e) {
+    var rows = (e.confirm || []).filter(function (c) { return c && c.actor; });
+    if (!rows.length) return "";
+    return '<div class="meta">' + rows.map(function (c) {
+      return "<span>" + esc(CONFIRM_TXT[c.action] || c.action || "操作") + " <b>" + esc(whoTxt(c.actor)) + "</b></span>";
+    }).join("") + "</div>";
+  }
   function isExec(e) { return e.type !== "task" || e.status !== "waiting"; }   // waiting 是「停在这里」，不算一次执行
   function fmtOf(n) { return n && n.fields ? n.fields["格式"] : null; }
 
@@ -987,6 +1007,7 @@ select.f-in { width: auto; min-width: 150px; max-width: 100%; }
           (e.status === "error" ? '<span class="pill error">出错</span>' : "") +
           (e.status === "aborted" ? '<span class="pill aborted">中止</span>' : "") +
           (e.source && e.source !== "auto" ? '<span class="pill src">' + esc(SRC_TXT[e.source] || e.source) + "</span>" : "") +
+          (e.actor ? '<span class="pill src" title="谁做的">' + esc(whoTxt(e.actor)) + "</span>" : "") +
           (e.default_role ? '<span class="chip ovr">换卡 ' + esc(e.default_role) + " → " + esc(e.role) + "</span>" : "") +
           (e.model_override ? '<span class="chip ovr">换模型 ' + esc(e.model_override) + "</span>" : "") +
           (e.status === "running" ? '<span class="pill running">进行中</span>' : "") +
@@ -999,6 +1020,7 @@ select.f-in { width: auto; min-width: 150px; max-width: 100%; }
           (e.raw ? field("模型的原始回复（没通过解析或格式校验）", jsonBlock(e.raw)) : "") +
           (e.model ? '<div class="meta"><span>模型 <b class="mono">' + esc(e.model) + "</b></span>" + (e.via ? "<span>提交 <b>" + (e.via === "submit" ? "submit 工具" : "回复 JSON 后校验") + "</b></span>" : "") +
             (e.source ? "<span>来源 <b>" + esc(SRC_TXT[e.source] || e.source) + "</b></span>" : "") + "</div>" : "") +
+          confirmLine(e) +
           field("任务", jsonBlock(e.task), typeof e.task === "string" && e.task.trim().charAt(0) !== "{" ? "task" : "") +
           (e.context != null ? field("参考文本", jsonBlock(e.context)) : "") +
           (e.reject ? field("打回说明", jsonBlock(e.reject.text), "task") : "") +
@@ -2200,6 +2222,13 @@ select.f-in { width: auto; min-width: 150px; max-width: 100%; }
   function setConn(ok, msg) { $("live-dot").className = "dot " + (ok ? "on" : "off"); $("live-msg").textContent = msg; }
   function fetchJson(url) { return fetch(url, { cache: "no-store" }).then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); }); }
   function pollOnce() {
+    if (!S.whoChecked) {          // 当前登录的人：按人登录才显示名字
+      S.whoChecked = true;
+      fetchJson("api/whoami").then(function (w) {
+        var el = $("who-am-i");
+        if (el && w && w.name) { el.textContent = "当前：" + w.name; el.hidden = false; }
+      }).catch(function () {});
+    }
     return fetchJson("api/runs").then(function (d) {
       var runs = d.runs || [];
       var sel = $("run-pick"), prev = sel.value;

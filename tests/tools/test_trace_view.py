@@ -123,9 +123,9 @@ def runs_list_checks(node, env, view_json):
           f'不带 #run= 打开是列表页：只有运行列表，没有概况、流程图、返回按钮和切换下拉（{v}）')
     check(o['askedOnList'] == 0 and o['sel'] is None, '列表页只刷列表，不拉单次运行的记录，也没有选中行')
     check(o['names'] == names and o['count'] == '共 6 次', '列表页：六次运行各一行，新的在前')
-    check([p[1] for p in o['pills']] == ['运行中', '暂停在第 4 步', '完成', '出错', '已中断', '完成']
+    check([p[1] for p in o['pills']] == ['运行中', '暂停在第 4 步 · 等外部决定', '完成', '出错', '已中断', '完成']
           and [p[0].split()[-1] for p in o['pills']] == ['running', 'waiting', 'done', 'error', 'interrupted', 'done'],
-          '状态文字和颜色（进程没了的算已中断）')
+          f'状态文字和颜色（进程没了的算已中断）：{o["pills"]}')
     t = o['rowText']
     check('第 8 步 任务实现' in t[0] and '6 次调用，1 次出错' in t[0] and '受控' in t[0] and '$0.50' in t[0]
           and '11-16 15:14:53' in t[0] and '数据分析工具模块' in t[0], '运行中的那行：所在步、调用和出错次数、受控、成本、开始时间、需求')
@@ -398,12 +398,15 @@ def run():
             return
 
         o = render(node, env, tmp, ra)
-        check('暂停 · 等外部决定' in o['summary'] and '停在' in o['summary'] and '第 4 步' in o['summary'],
-              '概况：暂停 · 等外部决定，停在第 4 步')
+        # 概况的写法在 d1abc70 改成了「暂停在第 N 步 · 等外部决定」（和 Muse、轮到人的写法统一）
+        check('暂停在第 4 步 · 等外部决定' in o['summary'] and '停在' in o['summary'],
+              f'概况：暂停在第 4 步 · 等外部决定（实际：{o["summary"][:200]}）')
         check('外部控制' in o['summary'] and '逐步，每步停' in o['summary'], '概况：外部控制的模式')
         check('workflow.submit' in o['note'], '提示里写了外部能做什么')
         check('格式 contract' in o['flow'] and '格式 review' in o['flow'], '流程图节点上有格式名')
-        check('暂停 · 第 4 步等外部' in o['flow'] and 'waiting' in cls(o, 7), '停住的节点（任务研讨）标成暂停')
+        _i = o['flow'].find('暂停')
+        check('暂停在第 4 步 · 等外部决定' in o['flow'] and 'waiting' in cls(o, 7),
+              f'停住的节点（任务研讨）标成暂停（实际：{o["flow"][max(0, _i - 40):_i + 60]}）')
         check('外部交' in o['flow'] and '换卡 · 换模型' in o['flow'], '外部交过、换过卡和模型的节点有标记')
         check(o['bars'] == 3, '耗时条只画 3 次执行，停住的不算')
         check(o['act'] is False and o['writeButtons'] == 0, '只读打开 html（没有服务）：没有「由我来做」和写按钮')

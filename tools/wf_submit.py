@@ -131,6 +131,180 @@ def wrong_level_hint(schema, args):
     return None
 
 
+# Claude 写工具调用时，参数是一段段带标签的文字；某个字符串参数的结尾标签写错（真跑里见过
+# summary 的结尾写成 </summary>），后面的参数就全被当成这个字符串的正文，看起来像「漏写了」。
+# 它看不到自己交的参数，只看到「缺 changes」，会原样再交三次。
+# 中间的换行有时是真换行，有时是字面上的 \n；引号有时多一层转义（\"）
+_GAP = r'(?:\s|\\[nrt])*'
+_XML_SPLIT = re.compile(_GAP + r'(?:</[A-Za-z_][\w-]*>)?' + _GAP + r'<parameter name=\\?"([A-Za-z_]\w*)\\?">')
+# 另一种写法：把后面的字段写成 JSON 塞在字符串里：…结尾。", "checked": [{"item": …（有时引号还多转义一层 \"）
+_JSON_SPLIT = re.compile(r'\\?"\s*,\s*\\?"([A-Za-z_]\w*)\\?"\s*:')
+
+
+def _piece(schema, text):
+    """切出来的一段文字 → 字段值：格式要字符串就原样（去掉收尾标签），要数组 / 对象就按 JSON 解。"""
+    text = re.sub(_GAP + r"</parameter>" + _GAP + "$", "", text).strip()
+    if isinstance(schema, dict) and schema.get("type") not in (None, "string"):
+        try:
+            return json.loads(text)
+        except ValueError:
+            pass
+        try:
+            # 多转义了一层：[{\"action\": …}] → 先还原成 [{"action": …}] 再解
+            return json.loads(json.loads('"' + text.replace("\r", "\\r").replace("\n", "\\n") + '"'))
+        except ValueError:
+            return text
+    return text
+
+
+def _split_xml(schema, args, key, value, missing):
+    props = schema.get("properties") or {}
+    marks = [m for m in _XML_SPLIT.finditer(value) if m.group(1) in props]
+    if not marks or marks[0].group(1) not in missing:
+        return None
+    out = {key: value[:marks[0].start()].rstrip()}
+    for i, m in enumerate(marks):
+        name = m.group(1)
+        if name in args or name in out:
+            return None
+        end = marks[i + 1].start() if i + 1 < len(marks) else len(value)
+        out[name] = _piece(props[name], value[m.end():end])
+    return out
+
+
+def _split_json(schema, args, key, value, missing):
+    props = schema.get("properties") or {}
+    m = next((m for m in _JSON_SPLIT.finditer(value) if m.group(1) in missing), None)
+    if m is None:
+        return None
+    body = re.sub(r'^\\?"\s*,\s*', "", value[m.start():])
+    texts = [body]
+    try:
+        # 多转义了一层：\" → "、\\n → \n
+        texts.append(json.loads('"' + body.replace("\r", "\\r").replace("\n", "\\n") + '"'))
+    except ValueError:
+        pass
+    rest = None
+    for text in texts:
+        text = text.rstrip()
+        for tail in ("", "}", '"}', "]}", '"]}'):
+            try:
+                rest = json.loads("{" + text + tail)
+                break
+            except ValueError:
+                rest = None
+        if rest is not None:
+            break
+    if not isinstance(rest, dict) or not rest or any(k not in props or k in args for k in rest):
+        return None
+    return {key: value[:m.start()].rstrip(), **rest}
+
+
+def repair(schema, args):
+    """把被吞进某个字符串字段的后续参数切出来还给它们。返回 (修过的 args, 说明列表)；
+    只在被切出的字段是格式里有、这次又缺的时候动手，修不好就原样返回。"""
+    if not isinstance(args, dict) or not isinstance(schema.get("properties"), dict):
+        return args, []
+    props = schema["properties"]
+    notes = []
+    for _ in range(len(props)):
+        missing = set(props) - set(args)
+        if not missing:
+            break
+        fixed = None
+        for key, value in args.items():
+            if not isinstance(value, str):
+                continue
+            for how, fn in (("参数标签", _split_xml), ("转义 JSON", _split_json)):
+                part = fn(schema, args, key, value, missing)
+                if part:
+                    fixed = (key, how, part)
+                    break
+            if fixed:
+                break
+        if not fixed:
+            break
+        key, how, part = fixed
+        moved = [k for k in part if k != key]
+        notes.append(f"{key} 里混进了 {'、'.join(moved)}（{how}），已拆开")
+        args = {**args, **part}
+    return args, notes
+
+
+def swallow_hint(schema, args):
+    """修不好的时候点明：缺的字段名出现在别的字符串字段里，多半是那个字段的结尾写错了。"""
+    if not isinstance(args, dict):
+        return None
+    props = schema.get("properties") or {}
+    missing = [k for k in (schema.get("required") or []) if k not in args]
+    for key, value in args.items():
+        if not isinstance(value, str):
+            continue
+        hit = [k for k in missing if f'name="{k}"' in value or f'"{k}":' in value or f'\\"{k}\\"' in value]
+        if hit:
+            names = "、".join(hit)
+            return (f"你交的 {key} 里混进了 {names}：{key} 这个参数的结尾写错了（比如写成了 </{key}>，"
+                    f"或者把后面的字段写进了 {key} 的字符串里），{names} 被当成了 {key} 的正文，所以显示缺 {names}。"
+                    f"{key} 只写它自己的文字，{names} 作为单独的参数，再交一次。")
+    return None
+
+
+# 给模型看的字段名：格式里的 summary 在 submit 工具上叫 overview，交上来再改回 summary。
+# 真跑里被吞参数的 5 次（11-23～11-28，两个项目）全是 summary 的结尾写成了 </summary>：
+# 这个名字正好是模型平时最常写的标签之一。格式文件、流程、卡、测试都不用改。
+MODEL_NAMES = {"summary": "overview"}
+_BACK = {v: k for k, v in MODEL_NAMES.items()}
+
+
+def model_schema(schema):
+    """声明给模型的格式：顶层字段按 MODEL_NAMES 改名（required 跟着改），说明里注明对应的旧名。
+    只改顶层；条件规则（if/then）里引用到改名字段的，校验仍按原格式，不影响。"""
+    props = schema.get("properties")
+    if not isinstance(props, dict) or not any(k in props for k in MODEL_NAMES):
+        return schema
+    new_props = {}
+    for k, v in props.items():
+        if k in MODEL_NAMES and MODEL_NAMES[k] not in props:
+            v = dict(v) if isinstance(v, dict) else {}
+            v["description"] = ((v.get("description") or "").rstrip("。") + "。" if v.get("description") else "") \
+                + f"（任务说明和技能里说的 {k} 就是这个字段）"
+            new_props[MODEL_NAMES[k]] = v
+        else:
+            new_props[k] = v
+    out = dict(schema, properties=new_props)
+    if isinstance(schema.get("required"), list):
+        out["required"] = [MODEL_NAMES[k] if k in MODEL_NAMES and MODEL_NAMES[k] not in props else k
+                           for k in schema["required"]]
+    return out
+
+
+def from_model(schema, args):
+    """模型交上来的参数 → 格式里的字段名（overview → summary）。模型照技能直接写了 summary 的也收；
+    两个都写了以 overview 为准。"""
+    props = schema.get("properties") or {}
+    if not isinstance(args, dict):
+        return args
+    out = {}
+    for k, v in args.items():
+        old = _BACK.get(k)
+        if old and old in props and k not in props:
+            out[old] = v
+        elif k in MODEL_NAMES and k in props and MODEL_NAMES[k] in args:
+            continue
+        else:
+            out[k] = v
+    return out
+
+
+def to_model_text(schema, text):
+    """回给模型的错误信息里，字段名换成它看到的名字。"""
+    props = schema.get("properties") or {}
+    for old, new in MODEL_NAMES.items():
+        if old in props and new not in props:
+            text = re.sub(rf"(?<![\w]){old}(?![\w])", new, text)
+    return text
+
+
 class SubmitError(RuntimeError):
     pass
 

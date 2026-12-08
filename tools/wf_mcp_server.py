@@ -4,6 +4,7 @@
 鉴权失败及非业务异常抛 fastmcp.exceptions.ToolError。
 """
 import argparse
+import contextvars
 from dataclasses import dataclass
 from functools import wraps
 import hmac
@@ -22,9 +23,23 @@ from starlette.responses import Response
 
 from tools import workflow_ctl as wc
 from tools import trace_server
+from tools import trace_users
 from tools.workflow_ctl import ControlError
 
 ROOT = Path(__file__).resolve().parents[1]
+# 这次工具调用记成谁：WF_MCP_KEY 是 workflow_ctl，个人口令是 workflow_ctl:名字（guarded 里设）
+ACTOR = contextvars.ContextVar('wf_mcp_actor', default='workflow_ctl')
+
+
+def _actor(who=None):
+    """这次操作记成谁：传了 who 就是自报的 workflow_ctl~名字（名字规则同账号）；不传按密钥（ACTOR）。"""
+    if who is None or who == '':
+        return ACTOR.get()
+    try:
+        trace_users.check_name(who)
+    except trace_users.UserError as e:
+        raise ControlError(f'who 无效：{e}') from None
+    return 'workflow_ctl~' + who
 
 
 class StartupError(Exception):
@@ -242,17 +257,27 @@ def build_server(host, port, base, write, key, token, root=None, workdirs=None):
             if key is None or key == '':
                 # 没传 key 参数时用请求头里的（连接器配一次，不用每次传，key 也不进对话记录）。
                 key = header_key(_request_headers())
-            if not _encodable(key) or not hmac.compare_digest(key.encode('utf-8'), secret):
+            if not _encodable(key):
                 raise ToolError('鉴权失败')
+            if hmac.compare_digest(key.encode('utf-8'), secret):
+                actor = 'workflow_ctl'
+            else:
+                who = trace_users.lookup(key)        # 个人口令：记成这个人
+                if not who:
+                    raise ToolError('鉴权失败')
+                actor = 'workflow_ctl:' + who
+            mark = ACTOR.set(actor)
             try:
                 return fn(key, *args, **kwargs)
             except ControlError:
                 raise
             except Exception as error:
                 message = str(error)
-                for credential in (configured_key, token):
+                for credential in (configured_key, token, key):      # 个人口令也不往外带
                     message = message.replace(credential, '[已隐藏]')
                 raise ToolError(f'内部错误：{type(error).__name__}: {message}') from None
+            finally:
+                ACTOR.reset(mark)
         guarded.__signature__ = _optional_key(inspect.signature(fn))
         svc.tools[fn.__name__] = guarded
         svc.mcp.tool(guarded)
@@ -293,18 +318,20 @@ def build_server(host, port, base, write, key, token, root=None, workdirs=None):
               stop_roles: list[str] = None, confirm_before: list[str] = None,
               confirm_after: list[str] = None, max_attempts: int = None,
               models: dict[str, str] = None, roles: dict[str, str] = None,
-              vars: dict[str, str] = None) -> dict:
+              vars: dict[str, str] = None, who: str = None) -> dict:
         """启动流程并立即返回状态。key 为访问密钥；workdir 为白名单工作目录，entry 为其中已有的 .zs 文件名。
         mode 为 step 或 auto；stop_roles/confirm_before 为开始前确认规则（同一设置），confirm_after 为结束后确认规则；
         max_attempts 为尝试上限，models/roles 为按角色名指定的模型/角色卡覆盖。推进使用 wait=False。
         vars 为入口参数（入口脚本「# 参数：」声明的，如 meeting.zs 的 topic、attendees）。
+        who 可选：这次操作算谁（自报的名字，不核对，记作 workflow_ctl~名字；一个对话里扮演不同的人时用）。
         """
         directory = resolve_workdir(workdir, cfg)
         entry = check_entry(directory, entry)
         check_text([mode, stop_roles, confirm_before, confirm_after, models, roles, vars])
         return wc.start(directory, entry=entry, mode=mode, stop_roles=stop_roles,
                         confirm_before=confirm_before, confirm_after=confirm_after,
-                        max_attempts=max_attempts, models=models, roles=roles, vars=vars, wait=False)
+                        max_attempts=max_attempts, models=models, roles=roles, vars=vars, wait=False,
+                        actor=_actor(who))
 
     @register
     def status(key: str, run: str, detail: bool = False) -> dict:
@@ -315,11 +342,11 @@ def build_server(host, port, base, write, key, token, root=None, workdirs=None):
         return truncate(result) if detail else result
 
     @register
-    def submit(key: str, run: str, result: dict | str, step: int = None) -> dict:
-        """提交当前步骤的外部结果并立即推进。run 为运行文件名或相对路径，result 按步骤格式校验，step 可校验当前步号。"""
+    def submit(key: str, run: str, result: dict | str, step: int = None, who: str = None) -> dict:
+        """提交当前步骤的外部结果并立即推进。run 为运行文件名或相对路径，result 按步骤格式校验，step 可校验当前步号。who 可选：这次操作算谁（自报的名字，不核对，记作 workflow_ctl~名字；一个对话里扮演不同的人时用）。"""
         path = resolve_run(run, cfg)
         check_text([result, step])
-        return wc.submit(path, result=result, step=step, wait=False)
+        return wc.submit(path, result=result, step=step, wait=False, actor=_actor(who))
 
     @register
     def workfiles(key: str, run: str) -> dict:
@@ -330,43 +357,45 @@ def build_server(host, port, base, write, key, token, root=None, workdirs=None):
     @register
     def submit_files(key: str, run: str, files: list[dict], summary: str, open_issues: list[str] = None,
                      status: str = "完成", step: int = None, attempt: int = None, allow_fail: bool = False,
-                     note: str = None) -> dict:
+                     note: str = None, who: str = None) -> dict:
         """人工交代码：files=[{path, content}]（相对这一步的工作目录，删除写 content=null）。服务器写入文件、
         跑这次流程的测试命令（test_cmd），按实际改动生成实现记录，开始前确认的步骤 submit、结束后确认的 approve。
         测试没过默认撤回文件并报错；allow_fail=True 照样交（状态降为部分完成）。summary 必填，attempt 结束后确认时必填。
+        who 可选：这次操作算谁（自报的名字，不核对，记作 workflow_ctl~名字；一个对话里扮演不同的人时用）。
         """
         path = resolve_run(run, cfg)
         check_text([files, summary, open_issues, status, step, attempt, note])
         out = wc.submit_files(path, files, summary, open_issues=open_issues, status=status, step=step,
-                              attempt=attempt, allow_fail=allow_fail, note=note, wait=False)
+                              attempt=attempt, allow_fail=allow_fail, note=note, wait=False, actor=_actor(who))
         return out
 
     @register
     def execute(key: str, run: str, model: str = None, role: str = None,
-                step: int = None, note: str = None) -> dict:
-        """执行当前步骤并立即返回状态。run 指定运行；model/role 覆盖本次模型和角色卡，step 校验步号，note 添加说明。"""
+                step: int = None, note: str = None, who: str = None) -> dict:
+        """执行当前步骤并立即返回状态。run 指定运行；model/role 覆盖本次模型和角色卡，step 校验步号，note 添加说明。who 可选：这次操作算谁（自报的名字，不核对，记作 workflow_ctl~名字；一个对话里扮演不同的人时用）。"""
         path = resolve_run(run, cfg)
         check_text([model, role, step, note])
-        return wc.execute(path, model=model, role=role, step=step, note=note, wait=False)
+        return wc.execute(path, model=model, role=role, step=step, note=note, wait=False, actor=_actor(who))
 
     @register
     def approve(key: str, run: str, attempt: int, result: dict | str = None,
-                note: str = None, step: int = None, item_controls: list[dict] = None) -> dict:
+                note: str = None, step: int = None, item_controls: list[dict] = None, who: str = None) -> dict:
         """通过结束后确认并立即推进。run 指定运行；attempt 必填且须匹配当前尝试；result 可修订结果，note 为说明，
         step 校验步号，item_controls 设置分配清单逐项控制；返回状态并保留 cost_preview。
+        who 可选：这次操作算谁（自报的名字，不核对，记作 workflow_ctl~名字；一个对话里扮演不同的人时用）。
         """
         path = resolve_run(run, cfg)
         if attempt is None:
             raise ControlError('attempt 必填')
         check_text([attempt, result, note, step, item_controls])
         return wc.approve(path, attempt=attempt, result=result, note=note, step=step,
-                          item_controls=item_controls, wait=False)
+                          item_controls=item_controls, wait=False, actor=_actor(who))
 
     @register
     def reject(key: str, run: str, attempt: int, note: str, role: str = None,
-               model: str = None, step: int = None) -> dict:
+               model: str = None, step: int = None, who: str = None) -> dict:
         """打回当前结果并立即重跑（wait=False），返回底层当前状态。run 指定运行；attempt 必填且须匹配；
-        note 为非空意见，role/model 指定重做覆盖，step 校验步号；配置结束后确认时，重跑成功停在新尝试的 after 确认。"""
+        note 为非空意见，role/model 指定重做覆盖，step 校验步号；配置结束后确认时，重跑成功停在新尝试的 after 确认。who 可选：这次操作算谁（自报的名字，不核对，记作 workflow_ctl~名字；一个对话里扮演不同的人时用）。"""
         path = resolve_run(run, cfg)
         if attempt is None:
             raise ControlError('attempt 必填')
@@ -374,51 +403,52 @@ def build_server(host, port, base, write, key, token, root=None, workdirs=None):
             raise ControlError('打回要写意见')
         check_text([attempt, note, role, model, step])
         return wc.reject(path, attempt=attempt, note=note, role=role, model=model,
-                         step=step, wait=False)
+                         step=step, wait=False, actor=_actor(who))
 
     @register
     def edit_plan(key: str, run: str, tasks: list[dict] = None,
-                  item_controls: list[dict] = None, record: str = None) -> dict:
-        """编辑分配清单并返回状态及 cost_preview。run 指定运行；tasks 替换任务清单，item_controls 设置逐项控制，record 选择清单记录。"""
+                  item_controls: list[dict] = None, record: str = None, who: str = None) -> dict:
+        """编辑分配清单并返回状态及 cost_preview。run 指定运行；tasks 替换任务清单，item_controls 设置逐项控制，record 选择清单记录。who 可选：这次操作算谁（自报的名字，不核对，记作 workflow_ctl~名字；一个对话里扮演不同的人时用）。"""
         path = resolve_run(run, cfg)
         check_text([tasks, item_controls, record])
-        return wc.edit_plan(path, tasks=tasks, item_controls=item_controls, record=record)
+        return wc.edit_plan(path, tasks=tasks, item_controls=item_controls, record=record, actor=_actor(who))
 
     @register
-    def pause(key: str, run: str) -> dict:
-        """将 run 指定的运行切换为逐步模式，返回状态；run 为运行文件名或白名单内相对路径。"""
-        return wc.pause(resolve_run(run, cfg))
+    def pause(key: str, run: str, who: str = None) -> dict:
+        """将 run 指定的运行切换为逐步模式，返回状态；run 为运行文件名或白名单内相对路径。who 可选：这次操作算谁（自报的名字，不核对，记作 workflow_ctl~名字；一个对话里扮演不同的人时用）。"""
+        return wc.pause(resolve_run(run, cfg), actor=_actor(who))
 
     @register
-    def resume(key: str, run: str) -> dict:
-        """恢复 run 指定运行的自动推进并立即返回状态；run 为运行文件名或白名单内相对路径。"""
-        return wc.resume(resolve_run(run, cfg), wait=False)
+    def resume(key: str, run: str, who: str = None) -> dict:
+        """恢复 run 指定运行的自动推进并立即返回状态；run 为运行文件名或白名单内相对路径。who 可选：这次操作算谁（自报的名字，不核对，记作 workflow_ctl~名字；一个对话里扮演不同的人时用）。"""
+        return wc.resume(resolve_run(run, cfg), wait=False, actor=_actor(who))
 
     @register
-    def abort(key: str, run: str) -> dict:
-        """中止 run 指定的运行并返回状态；run 为运行文件名或白名单内相对路径。"""
-        return wc.abort(resolve_run(run, cfg))
+    def abort(key: str, run: str, who: str = None) -> dict:
+        """中止 run 指定的运行并返回状态；run 为运行文件名或白名单内相对路径。who 可选：这次操作算谁（自报的名字，不核对，记作 workflow_ctl~名字；一个对话里扮演不同的人时用）。"""
+        return wc.abort(resolve_run(run, cfg), actor=_actor(who))
 
     @register
     def configure(key: str, run: str, stop_roles: list[str] = None,
                   confirm_before: list[str] = None, confirm_after: list[str] = None,
                   max_attempts: int = None, models: dict[str, str] = None,
-                  roles: dict[str, str] = None) -> dict:
+                  roles: dict[str, str] = None, who: str = None) -> dict:
         """配置 run 的后续步骤并返回状态。stop_roles/confirm_before 为开始前规则，confirm_after 为结束后规则，
         max_attempts 为尝试上限，models/roles 为角色的模型和角色卡覆盖；None 保持设置，空列表或字典清空。
+        who 可选：这次操作算谁（自报的名字，不核对，记作 workflow_ctl~名字；一个对话里扮演不同的人时用）。
         """
         path = resolve_run(run, cfg)
         check_text([stop_roles, confirm_before, confirm_after, max_attempts, models, roles])
         return wc.configure(path, stop_roles=stop_roles, confirm_before=confirm_before,
                             confirm_after=confirm_after, max_attempts=max_attempts,
-                            models=models, roles=roles)
+                            models=models, roles=roles, actor=_actor(who))
 
     @register
-    def rewind(key: str, run: str, step: int) -> dict:
-        """将 run 回退到 step 指定的步骤并返回待执行状态；run 为运行文件名或相对路径，step 从 1 开始。"""
+    def rewind(key: str, run: str, step: int, who: str = None) -> dict:
+        """将 run 回退到 step 指定的步骤并返回待执行状态；run 为运行文件名或相对路径，step 从 1 开始。who 可选：这次操作算谁（自报的名字，不核对，记作 workflow_ctl~名字；一个对话里扮演不同的人时用）。"""
         path = resolve_run(run, cfg)
         check_text(step)
-        return wc.rewind(path, step=step)
+        return wc.rewind(path, step=step, actor=_actor(who))
 
     @register
     def plan(key: str, run: str, record: str = None) -> dict:

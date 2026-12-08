@@ -216,7 +216,8 @@ def test_6_1_start_status(tmp):
                    models={'ENGINEER': 'cli:claude/haiku'}, roles={'ENGINEER': 'ENGINEER_LITE'})
     with patch.object(wc, 'start', return_value=state) as call:
         assert svc.tools['start'](KEY, 'workflow_demo', 'run.zs', **options) == state
-        call.assert_called_once_with((tmp / 'workflow_demo').resolve(), entry='run.zs', wait=False, vars=None, **options)
+        call.assert_called_once_with((tmp / 'workflow_demo').resolve(), entry='run.zs', wait=False, vars=None,
+                                     actor='workflow_ctl', **options)      # 原来的密钥：不具名
     with patch.object(wc, 'start', return_value=state) as call:
         svc.tools['start'](KEY, 'workflow_demo', 'meeting.zs', mode='auto', vars={'topic': '周会', 'attendees': 'HUMAN'})
         assert call.call_args.kwargs['vars'] == {'topic': '周会', 'attendees': 'HUMAN'}   # 入口参数原样交给 workflow_ctl
@@ -699,7 +700,7 @@ def test_6_1_handler_body_read_order(tmp):
         route.assert_called_once()
         if expected == 200:
             assert handler.rfile.reads == [len(payload)]
-            control.assert_called_once_with('abort', (runs / 'ok.json').resolve(), {'name': 'ok.json'})
+            control.assert_called_once_with('abort', (runs / 'ok.json').resolve(), {'name': 'ok.json'}, 'viewer')
             assert json.loads(handler.wfile.getvalue()) == {'ok': True}
         else:
             assert handler.rfile.reads == []
@@ -788,7 +789,7 @@ def test_6_1_asgi_chunked_body(tmp):
                                          receive_override=receive)
         assert code == 200 and json.loads(body) == {'ok': True}
         assert len(reads) == 3
-        control.assert_called_once_with('abort', (runs / 'ok.json').resolve(), {'name': 'ok.json'})
+        control.assert_called_once_with('abort', (runs / 'ok.json').resolve(), {'name': 'ok.json'}, 'viewer')
 
 
 def test_6_1_http_launch(tmp):

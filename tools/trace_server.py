@@ -182,7 +182,7 @@ def _config_args(wc, body):
     return args
 
 
-def start_run(runs, body):
+def start_run(runs, body, actor="viewer"):
     """页面上启动一次受控运行。工作目录是 runs 的上一层；入口必须是那里调「编排执行」的 .zs。"""
     wc = _ctl()
     workdir = runs.resolve().parent
@@ -199,7 +199,7 @@ def start_run(runs, body):
         if args.get("roles"):
             _check_roles_exist(args["roles"], read_agents({"workdir": str(workdir)}))
         with _LOCK:
-            st = wc.start(workdir, entry=entry, mode=mode, wait=False, actor="viewer", **args)
+            st = wc.start(workdir, entry=entry, mode=mode, wait=False, actor=actor, **args)
     except wc.ControlError as e:
         return 400, {"ok": False, "error": str(e)}
     except (TypeError, ValueError) as e:
@@ -212,7 +212,7 @@ def start_run(runs, body):
     return 200, {"ok": True, "name": name, "status": st}
 
 
-def _configure(wc, path, body):
+def _configure(wc, path, body, actor="viewer"):
     """页面改运行配置：键都可选，不给的不改。换卡的目标必须是工作目录 agents/ 下真有的卡
     （configure 本身只查名字格式，填错要等跑到那一步才炸）。"""
     args = _config_args(wc, body)
@@ -224,10 +224,10 @@ def _configure(wc, path, body):
         except (OSError, ValueError):
             data = {}
         _check_roles_exist(args["roles"], read_agents(data))
-    return wc.configure(path, actor="viewer", **args)
+    return wc.configure(path, actor=actor, **args)
 
 
-def control(op, path, body):
+def control(op, path, body, actor="viewer"):
     """做一次写操作，返回 (HTTP 状态码, 回给页面的 JSON)。path 是已经核对过的记录文件。"""
     wc = _ctl()
     step = body.get("step")
@@ -238,7 +238,7 @@ def control(op, path, body):
             st = wc.submit_files(path, body.get("files"), body.get("summary"),
                                  open_issues=body.get("open_issues"), status=body.get("status") or "完成",
                                  step=step, attempt=body.get("attempt"), allow_fail=bool(body.get("allow_fail")),
-                                 note=body.get("note"), wait=False, actor="viewer")
+                                 note=body.get("note"), wait=False, actor=actor)
             return 200, {"ok": True, "status": st}
         with _LOCK:
             if op in ("approve", "reject") and body.get("attempt") is None:
@@ -246,28 +246,28 @@ def control(op, path, body):
             if op == "submit":
                 if "result" not in body:
                     raise wc.ControlError("缺少 result")
-                st = wc.submit(path, body["result"], step=step, wait=False)
+                st = wc.submit(path, body["result"], step=step, wait=False, actor=actor)
             elif op == "execute":
                 st = wc.execute(path, model=body.get("model") or None, role=body.get("role") or None,
-                                step=step, wait=False)
+                                step=step, wait=False, actor=actor)
             elif op == "resume":
-                st = wc.resume(path, wait=False)
+                st = wc.resume(path, wait=False, actor=actor)
             elif op == "approve":
                 st = wc.approve(path, attempt=body["attempt"], step=step,
                                 result=body.get("result"), note=body.get("note"),
-                                item_controls=body.get("item_controls"), wait=False)
+                                item_controls=body.get("item_controls"), wait=False, actor=actor)
             elif op == "reject":
                 st = wc.reject(path, attempt=body["attempt"], note=body.get("note"),
-                               step=step, role=body.get("role"), model=body.get("model"), wait=False)
+                               step=step, role=body.get("role"), model=body.get("model"), wait=False, actor=actor)
             elif op == "edit_plan":
                 st = wc.edit_plan(path, tasks=body.get("tasks"),
-                                  item_controls=body.get("item_controls"), record=body.get("record"))
+                                  item_controls=body.get("item_controls"), record=body.get("record"), actor=actor)
             elif op == "pause":
-                st = wc.pause(path)
+                st = wc.pause(path, actor=actor)
             elif op == "configure":
-                st = _configure(wc, path, body)
+                st = _configure(wc, path, body, actor)
             else:
-                st = wc.abort(path)
+                st = wc.abort(path, actor=actor)
     except wc.ControlError as e:
         out = {"ok": False, "error": str(e)}
         if op in ("submit", "approve") and str(e).startswith("结果不符合格式"):     # 别的错（步号不对、后台还在跑）不带字段错误
@@ -471,15 +471,65 @@ def make_session(token, now=None):
     return f"{exp}.{_sign(token, exp)}"
 
 
-def check_session(token, value, now=None):
+# 按人登录（tools/trace_users.py 里的账号）：cookie 是「u2.过期时间.名字的十六进制.签名」，签名里带上
+# 这个人当前口令的指纹——换口令、删账号后旧 cookie 立刻失效。公共口令登录的还是原来的格式（不具名）。
+def _users():
+    root = str(Path(__file__).resolve().parents[1])
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    from tools import trace_users
+    return trace_users
+
+
+def _sign_user(token, exp, name, fp):
+    return hmac.new(token.encode("utf-8"), f"trace-session:u2:{exp}:{name}:{fp}".encode("utf-8"),
+                    hashlib.sha256).hexdigest()
+
+
+def make_user_session(token, name, now=None):
+    fp = _users().stamp(name)
+    if fp is None:
+        raise ValueError(f"没有账号 {name}")
+    exp = int(now if now is not None else time.time()) + SESSION_TTL
+    return f"u2.{exp}.{name.encode('utf-8').hex()}.{_sign_user(token, exp, name, fp)}"
+
+
+def session_user(token, value, now=None):
+    """cookie 对应的人：名字（按人登录）、空串（公共口令登录）、None（无效或过期）。"""
+    value = value or ""
+    now = now if now is not None else time.time()
+    if value.startswith("u2."):
+        try:
+            _, exp_s, name_hex, sig = value.split(".", 3)
+            exp, name = int(exp_s), bytes.fromhex(name_hex).decode("utf-8")
+        except (ValueError, UnicodeDecodeError):
+            return None
+        fp = _users().stamp(name) if exp >= now else None
+        if fp is None or not hmac.compare_digest(sig.encode("ascii", "replace"),
+                                                 _sign_user(token, exp, name, fp).encode()):
+            return None
+        return name
     try:
-        exp_s, sig = (value or "").split(".", 1)
+        exp_s, sig = value.split(".", 1)
         exp = int(exp_s)
     except ValueError:
-        return False
-    if exp < (now if now is not None else time.time()):
-        return False
-    return hmac.compare_digest(sig.encode("ascii", "replace"), _sign(token, exp).encode())
+        return None
+    if exp < now:
+        return None
+    return "" if hmac.compare_digest(sig.encode("ascii", "replace"), _sign(token, exp).encode()) else None
+
+
+def check_session(token, value, now=None):
+    return session_user(token, value, now) is not None
+
+
+def actor_of(headers, token, via):
+    """这次请求记成谁：按人登录的是 viewer:名字，其余（公共口令、老地址、本机不设口令）是 viewer。"""
+    if via == "cookie" and token:
+        name = session_user(token, _cookie(headers, SESSION_COOKIE))
+        if name:
+            return "viewer:" + name
+    return "viewer"
 
 
 def _cookie(headers, name):
@@ -719,6 +769,10 @@ def route(runs, method, path, query, headers, body, token=None, base="", write=F
             return code, head, data
         if path == "/api/runs":
             return respond_json({"dir": runs.name if token else str(runs), "runs": list_runs(runs)})
+        if path == "/api/whoami":
+            # 页面显示「当前：张三」：按人登录的回名字，公共口令 / 本机不设口令回 null
+            actor = actor_of(headers, token, via)
+            return respond_json({"actor": actor, "name": actor.split(":", 1)[1] if ":" in actor else None})
         if path == "/api/entries":
             if not write:
                 return respond_json({"error": "这个查看服务是只读的，不能启动运行"}, 403)
@@ -766,18 +820,24 @@ def route(runs, method, path, query, headers, body, token=None, base="", write=F
             form = parse_qs(body[:size].decode("utf-8", "replace"))
             key = (form.get("key") or [""])[0]
             nxt = _safe_next(base, (form.get("next") or [""])[0])
-            if not hmac.compare_digest(key.encode("utf-8", "replace"), token.encode("utf-8")):
-                return respond(401, login_page(base, nxt, "口令不对"), "text/html; charset=utf-8")
+            if hmac.compare_digest(key.encode("utf-8", "replace"), token.encode("utf-8")):
+                session = make_session(token)                   # 公共口令：不具名
+            else:
+                who = _users().lookup(key)                       # 自己的口令：记成这个人
+                if not who:
+                    return respond(401, login_page(base, nxt, "口令不对"), "text/html; charset=utf-8")
+                session = make_user_session(token, who)
             return respond(303, b"", "text/plain", {"Location": nxt,
-                                                    "Set-Cookie": _set_cookie(base, make_session(token), headers)})
+                                                    "Set-Cookie": _set_cookie(base, session, headers)})
         try:
             body = json.loads(body[:size].decode("utf-8") or "null")
         except ValueError as e:
             return respond_json({"ok": False, "error": f"请求体不是 JSON：{e}"}, 400)
         if not isinstance(body, dict):
             return respond_json({"ok": False, "error": "请求体要是 JSON 对象"}, 400)
+        actor = actor_of(headers, token, via)
         if op == "start":
-            code, out = start_run(runs, body)
+            code, out = start_run(runs, body, actor)
             return respond_json(out, code)
         name = body.get("name")
         if not isinstance(name, str) or not _NAME.fullmatch(name):
@@ -785,7 +845,7 @@ def route(runs, method, path, query, headers, body, token=None, base="", write=F
         p = (runs / name).resolve()
         if p.parent != runs.resolve() or not p.is_file():
             return respond_json({"ok": False, "error": f"没有 {name}"}, 404)
-        code, out = control(op, p, body)
+        code, out = control(op, p, body, actor)
         return respond_json(out, code)
     return respond_json({"error": "没有这个地址"}, 404)
 
