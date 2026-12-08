@@ -117,7 +117,11 @@ function openPage(hash, path = "/") {
     // 表头是 head（列名用 | 连起来）的那张表：每行 {cells, buttons}
     table: head => {
       const t = $$(".screen table").find(t =>
-        [...t.querySelectorAll("th")].map(th => th.textContent.trim()).filter(Boolean).join("|") === head);
+        [...t.querySelectorAll("th:not(.sr-only)")].map(th => {
+          const visible = th.cloneNode(true);
+          visible.querySelectorAll(".sr-only").forEach(el => el.remove());
+          return visible.textContent.trim();
+        }).filter(Boolean).join("|") === head);
       return t ? [...t.querySelectorAll("tbody tr")].map(tr => ({
         cells: [...tr.querySelectorAll("td")].map(td => td.textContent.trim()),
         buttons: [...tr.querySelectorAll("button")],

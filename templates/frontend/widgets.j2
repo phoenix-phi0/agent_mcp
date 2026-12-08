@@ -106,7 +106,7 @@
 <%- macro 当(node) -%><% if node.when %> v-if="<%= node.when %>"<% endif %><%- endmacro -%>
 
 <%- macro 字段(f) -%>
-<label class="field"<%= 当(f) %><%= 尺寸(f, true) %>>
+<label class="field<% if (f.widget or default_widgets.get(f.type, "单行")) == "开关" %> field-switch<% endif %>"<%= 当(f) %><%= 尺寸(f, true) %>>
 {#- 标签等于名字说明 .ui 里没写标签，那就别渲染一行英文字段名出来。
     底栏里的输入框尤其不该顶着一行说明——说明该用「提示」进 placeholder。 -#}
 <% if f.label and f.label != f.name %><span class="lbl"><%= f.label %><% if f.required %><span class="req">*</span><% endif %></span>

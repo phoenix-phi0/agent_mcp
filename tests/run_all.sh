@@ -139,6 +139,10 @@ run 按端拆页面  $PY tests/gen/test_ends.py
 run 界面多语言  $PY tests/gen/test_i18n.py
 run 安全Markdown $PY tests/gen/test_markdown.py
 run 浮层关后不载入 $PY tests/gen/test_ui_keep_page.py
+run 报错保留表单 $PY tests/gen/test_form_keep_on_error.py
+run 节点图本地库 $PY tests/gen/test_graph_local_assets.py
+run 布局修正    $PY tests/gen/test_layout_fixes.py
+run 无障碍地标  $PY tests/gen/test_a11y_landmarks.py
 run 课文导入脚本 $PY tests/kg_v4/test_k187_import_adapter.py
 run 界面序      $PY tests/gen/test_order.py
 run 只加迁移    $PY tests/gen/test_migrate.py
