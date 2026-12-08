@@ -1,0 +1,1 @@
+{"agentic":{"cwd":"work/{project}","timeout":2400,"venv":true},"cost":2,"description":"Muse 工程师（model=muse：流程停在这一步等 Muse 自己取请求、干活、交结果；不用排队等认领，格式不对当场重交）。在项目目录里写代码、写测试、跑测试。","model":"muse","skills":["skills/implementation.md"],"category":"实现"}

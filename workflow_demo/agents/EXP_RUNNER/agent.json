@@ -1,0 +1,16 @@
+{
+  "model": "cli:claude/sonnet",
+  "cost": 4,
+  "category": "实现",
+  "description": "实验执行者（sonnet）。按 EXP_DESIGNER 的设计在 work/{project} 里写训练/导出脚本，用 colab_tool.py 本机自测、提交 Colab L4 运行、等结果并整理成表；只改工作目录里的文件。用于 experiment_workflow.wf（格式 exp_run）。",
+  "packages": [],
+  "skills": [],
+  "effort": "high",
+  "agentic": {
+    "cwd": "work/{project}",
+    "allowed_tools": ["Read", "Write", "Edit", "Glob", "Grep", "Bash(ls:*)", "Bash(python colab_tool.py:*)", "Bash(python3 colab_tool.py:*)"],
+    "timeout": 3600,
+    "max_turns": 200,
+    "venv": false
+  }
+}

@@ -213,6 +213,7 @@ run 编排角色工具 $PY tests/tools/test_wf_gsb_tools.py
 run 编排成本分配 $PY tests/tools/test_wf_cost.py
 run claude换端点 $PY tests/tools/test_claude_endpoint.py
 run 编排代码重构 $PY tests/tools/test_wf_refactor.py
+run 编排老站补测试 $PY tests/tools/test_wf_testing.py
 run 编排机械步骤 $PY tests/tools/test_wf_cmd_step.py
 run 编排卡分类 $PY tests/tools/test_wf_card_catalog.py
 run 编排机械命令 $PY tests/tools/test_wf_tools.py
@@ -232,6 +233,7 @@ run Muse队列     $PY tests/tools/test_musebatch.py
 run 后台交服务   $PY tests/tools/test_wf_handoff.py
 run 查看器Muse   $PY tests/tools/test_trace_view_muse.py
 run AI会议       $PY tests/tools/test_wf_meeting.py
+run 会议看代码   $PY tests/tools/test_wf_meeting_repo.py
 run 前端流程     $PY tests/tools/test_wf_frontend.py
 run 会议启动和会议页 $PY tests/tools/test_meeting_start.py
 run 人工交代码   $PY tests/tools/test_wf_submit_files.py
@@ -239,6 +241,9 @@ run 插件交代码链路 $PY tests/tools/test_vscode_submit_e2e.py
 run 编排查看器 $PY tests/tools/test_trace_view.py
 run 查看器人工确认 $PY tests/tools/test_trace_confirm.py
 run 查看器令牌 $PY tests/tools/test_trace_token.py
+run 人员账号 $PY tests/tools/test_trace_users.py
+run 前端检查指令 $PY tests/tools/test_fe_tools.py
+run 前端检查流程 $PY tests/tools/test_wf_fe_check.py
 run 查看器运行配置 $PY tests/tools/test_trace_config.py
 run 查看器启动运行 $PY tests/tools/test_trace_start.py
 run 流程管理MCP $PY tests/tools/test_wf_mcp.py
@@ -260,6 +265,8 @@ run DSL简报约定闸 $PY tests/tools/test_dslagent_k174.py
 run DSL整份重写 $PY tests/tools/test_dslagent_k84.py
 run 批量opencode $PY tests/tools/test_obatch.py
 run 批量codex   $PY tests/tools/test_cxbatch.py
+run 批量antigravity $PY tests/tools/test_agbatch.py
+run 路由agy     $PY tests/tools/test_llm_router_agy.py
 run 指令执行器 $PY tests/tools/test_cmd.py
 run 任务书机器人 $PY tests/tools/test_build_task_prompt.py
 run HTN诊断    $PY tests/tools/test_htn_diag.py

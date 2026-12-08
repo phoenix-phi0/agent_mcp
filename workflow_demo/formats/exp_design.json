@@ -1,0 +1,17 @@
+{
+  "type": "object",
+  "description": "实验设计（设计者交给执行者）：假设、学生模型、数据、训练、评价、通过标准、预算。",
+  "additionalProperties": false,
+  "required": ["status", "summary", "students", "pass_criteria", "colab_runs", "plan_md"],
+  "properties": {
+    "status": {"type": "string", "enum": ["成功", "失败"]},
+    "summary": {"type": "string", "minLength": 20, "maxLength": 800, "description": "一段话：要回答什么问题、怎么比、怎么判"},
+    "students": {"type": "array", "minItems": 2, "maxItems": 8, "description": "要训练的学生（和对照）",
+      "items": {"type": "object", "additionalProperties": false, "required": ["name", "desc", "params", "c"],
+        "properties": {"name": {"type": "string", "maxLength": 40}, "desc": {"type": "string", "maxLength": 600, "description": "结构和超参"},
+                       "params": {"type": "integer", "description": "参数量"}, "c": {"type": "number", "description": "推理计算量（相对完整专家）"}}}},
+    "pass_criteria": {"type": "string", "minLength": 20, "maxLength": 2000, "description": "怎样算树结构有优势、怎样算没有；要能用跑出来的数字直接判"},
+    "colab_runs": {"type": "integer", "minimum": 1, "maximum": 3, "description": "预计要提交几次 Colab"},
+    "plan_md": {"type": "string", "minLength": 200, "maxLength": 12000, "description": "完整设计（Markdown）：数据（哪些专家、多少样本、新导出还是复用）、训练细节（优化器、步数、正则、早停、种子）、评价口径、对照、实现要点和执行顺序、风险。执行者只看得到这份设计和 README，要自包含"}
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "model": "cli:claude/sonnet",
+  "cost": 3,
+  "effort": "medium",
+  "description": "老站现状摸底（sonnet），项目只读：读代码、在本机副本上实际访问，列出全部入口、登录方式、跨页面流程、数据表、外部调用和每次会变的字段。不改任何文件；给架构师定测试范围用。",
+  "packages": [],
+  "skills": [
+    "skills/survey.md"
+  ],
+  "agentic": {
+    "cwd": "work/{project}",
+    "allowed_tools": [
+      "Read",
+      "Glob",
+      "Grep",
+      "Bash(ls:*)",
+      "Bash(file:*)",
+      "Bash(./tests_char/serve.sh:*)",
+      "Bash(curl -s http://127.0.0.1:*)",
+      "Bash(curl -s http://localhost:*)"
+    ],
+    "timeout": 1800,
+    "max_turns": 80,
+    "venv": true,
+    "mcp_tools": [
+      "probe"
+    ]
+  },
+  "category": "分析"
+}

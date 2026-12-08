@@ -1,0 +1,43 @@
+{
+ "type": "object",
+ "description": "补测试的范围：把入口分成测试项（按风险排，高的在前），每项写要测的接口层用例、浏览器操作用例和截图页面；再加跨页面场景。测的是现在的行为，只用正常输入。修改版带 changes。",
+ "additionalProperties": false,
+ "required": ["summary", "normalize", "conventions", "items", "flows", "out_of_scope", "risks"],
+ "properties": {
+  "summary": {"type": "string", "minLength": 1},
+  "normalize": {"type": "array", "items": {"type": "string", "minLength": 1},
+   "description": "比对前怎么规整每次会变的东西：每条写是什么、怎么认出来、换成什么（如 CSRF token 换成 <TOKEN>）"},
+  "conventions": {"type": "array", "items": {"type": "string"},
+   "description": "所有测试共同的写法：文件放哪、命名、怎么登录、每个测试前怎么重置数据、断言写到什么粒度"},
+  "items": {
+   "type": "array", "minItems": 1, "maxItems": 12,
+   "items": {
+    "type": "object", "additionalProperties": false,
+    "required": ["name", "title", "entries", "http_cases", "browser_cases", "screenshots", "files", "acceptance"],
+    "properties": {
+     "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+     "title": {"type": "string", "minLength": 1},
+     "entries": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}, "description": "覆盖的入口名（摸底里的 name）"},
+     "http_cases": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "接口层用例：发什么请求（正常输入），断言状态码、跳转、页面里的关键内容、库里的变化"},
+     "browser_cases": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "浏览器用例：按人的操作顺序（填表、点按钮、看提示），断言页面上看得到的结果，包括 JS 校验提示"},
+     "screenshots": {"type": "array", "items": {"type": "string"}, "description": "要截图做基线的页面和状态"},
+     "files": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}, "description": "要写的测试文件（都在测试目录里）"},
+     "acceptance": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}
+    }
+   }
+  },
+  "flows": {
+   "type": "array",
+   "items": {"type": "object", "additionalProperties": false, "required": ["name", "steps", "expect"],
+    "properties": {"name": {"type": "string", "minLength": 1}, "steps": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+     "expect": {"type": "string", "minLength": 1}}}
+  },
+  "out_of_scope": {"type": "array", "items": {"type": "string"}, "description": "这次不测的入口和原因"},
+  "risks": {"type": "array", "items": {"type": "string"}},
+  "changes": {
+   "type": "array", "description": "修改版才写：逐条回应审查意见",
+   "items": {"type": "object", "additionalProperties": false, "required": ["issue", "action", "detail"],
+    "properties": {"issue": {"type": "string", "minLength": 1}, "action": {"enum": ["已修改", "不修改"]}, "detail": {"type": "string", "minLength": 1}}}
+  }
+ }
+}

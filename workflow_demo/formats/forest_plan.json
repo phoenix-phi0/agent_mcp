@@ -1,0 +1,18 @@
+{
+  "type": "object",
+  "description": "决策森林这一轮要分给 Haiku 去试的方向（Sonnet 定）。",
+  "additionalProperties": false,
+  "required": ["status", "best_val_cov", "analysis", "directions"],
+  "properties": {
+    "status": {"type": "string", "enum": ["成功", "失败"]},
+    "best_val_cov": {"type": "number", "minimum": 0, "maximum": 1, "description": "forest_tool.py best 显示的当前最好平均覆盖，照抄"},
+    "analysis": {"type": "string", "maxLength": 1500, "description": "现状判断：哪几层差距大、现有树哪里多余、前几轮试过什么（来自 best、history、评测记录）"},
+    "directions": {"type": "array", "minItems": 2, "maxItems": 4, "description": "互不重叠的方向，每个交给一个 Haiku 去具体写和试",
+      "items": {"type": "object", "additionalProperties": false, "required": ["id", "name", "instructions"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^d[1-4]$", "description": "d1～d4，Haiku 写的文件都以它开头"},
+          "name": {"type": "string", "maxLength": 40, "description": "方向的短名"},
+          "instructions": {"type": "string", "minLength": 40, "maxLength": 1500,
+                           "description": "给 Haiku 的具体做法：在最好森林上加/改/删哪类树、用哪些特征、试几个变体、什么情况算有效。要自包含，Haiku 看不到你的分析"}}}}
+  }
+}

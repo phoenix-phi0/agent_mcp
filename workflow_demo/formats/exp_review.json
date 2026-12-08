@@ -1,0 +1,16 @@
+{
+  "type": "object",
+  "description": "设计者对执行结果的评审和结论。",
+  "additionalProperties": false,
+  "required": ["decide", "criteria_check", "conclusion", "revision", "next_steps"],
+  "properties": {
+    "decide": {"type": "string", "enum": ["通过", "需修改"], "description": "结果可信、足以回答问题就是通过；有错误或缺关键结果、且还有预算补跑就是需修改"},
+    "criteria_check": {"type": "array", "description": "逐条对照通过标准",
+      "items": {"type": "object", "additionalProperties": false, "required": ["criterion", "met", "evidence"],
+        "properties": {"criterion": {"type": "string", "maxLength": 300}, "met": {"type": "string", "enum": ["是", "否", "未验证"]},
+                       "evidence": {"type": "string", "maxLength": 600, "description": "依据：结果里的具体数字和出处"}}}},
+    "conclusion": {"type": "string", "minLength": 50, "maxLength": 4000, "description": "结论：树结构在这个量级上有没有优势，可信度多高，和上次事后转换的结果怎么对上"},
+    "revision": {"type": "string", "maxLength": 3000, "description": "需修改时给执行者的具体要求；通过写空串"},
+    "next_steps": {"type": "string", "maxLength": 1500, "description": "下一步建议"}
+  }
+}

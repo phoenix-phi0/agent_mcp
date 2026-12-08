@@ -2318,13 +2318,28 @@ DIAGNOSE_TOOLS = [
          "required": ["diagnose_ids"]}},
 ]
 
+def _cmd_listing():
+    """指令短列表直接放进 cmd_run 的工具说明：模型不用先调一次 cmd_list 才知道有什么指令。
+    读不到指令表就退回一句话说明，不让整个服务器起不来。"""
+    try:
+        root = str(Path(__file__).resolve().parent.parent)
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        from tools import cmd
+        return cmd.describe_as(os.environ.get("GSB_CMD_CALLER") or "small_model")
+    except Exception:
+        return ""
+
+
 if os.environ.get("GSB_CMD") == "1":
+    _CMD_LISTING = _cmd_listing()
     TOOLS += [
-        {"name": "cmd_list", "description": "列出当前调用方可用的固定指令和参数。",
-         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+        {"name": "cmd_list", "description": "给 name 查看某条指令的参数细节（范围、默认值、允许的目录）；不给 name 返回指令列表。",
+         "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}}, "additionalProperties": False}},
         {"name": "cmd_run", "description": (
-            "执行固定指令，不是 shell；先调 cmd_list 查看指令和参数。status=rejected 表示参数或权限不对，"
-            "命令没有执行，按 reason 改参数再试；长任务用 job 指令（start → status / result）。"),
+            "执行固定指令，不是 shell：name 只能是下面列出的指令名，args 是它的参数。"
+            "status=rejected 表示指令名、参数或权限不对，命令没有执行，按 reason 改了再试。\n"
+            + (_CMD_LISTING or "先用 cmd_list 查看有哪些指令。")),
          "inputSchema": {"type": "object", "properties": {
              "name": {"type": "string"}, "args": {"type": "object"}},
              "required": ["name"], "additionalProperties": False}},
@@ -2364,7 +2379,8 @@ def _priority_instructions():
     have = {t["name"] for t in TOOLS}
     p = []
     if {"cmd_list", "cmd_run"} <= have:
-        p.append("先用 cmd_list 查看固定指令和参数，再用 cmd_run 执行；长任务用 job。")
+        p.append("固定指令的列表就在 cmd_run 的说明里，直接用 cmd_run 执行；"
+                 "参数细节不清楚时用 cmd_list 给 name 查，长任务用 job。")
     if "search" in have:
         p.append("不知道东西叫什么、要在大文件里定位、想知道以前查过没有，先用 search 找线索"
                  "（scope=exp 搜以前的任务和探针结论），再用 read_files 核实。")
@@ -2416,19 +2432,7 @@ def _call(name, args, cancel):
         from tools import cmd
         caller = os.environ.get("GSB_CMD_CALLER") or "small_model"
         if name == "cmd_list":
-            rows = []
-            for command in cmd.list_as(caller):
-                lines = [f"{command['name']} ({command['level']})：{command['doc']}"]
-                for key, spec in command['params'].items():
-                    details = [f"类型={spec['type']}", "必填" if spec.get('required') else "可选",
-                               "default=" + (json.dumps(spec['default'], ensure_ascii=False)
-                                             if 'default' in spec else "未设置")]
-                    for field in ('values', 'min', 'max', 'glob'):
-                        if field in spec:
-                            details.append(f"{field}={json.dumps(spec[field], ensure_ascii=False)}")
-                    lines.append(f"  {key}: " + ", ".join(details))
-                rows.append("\n".join(lines))
-            return "\n\n".join(rows)
+            return cmd.describe_as(caller, args.get("name"))
         return json.dumps(cmd.run_as(caller, args.get("name"), args.get("args")), ensure_ascii=False)
     if name == "read_files":
         return read_files(args.get("files"), args.get("max_chars_per_file"),

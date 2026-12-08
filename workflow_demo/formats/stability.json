@@ -1,0 +1,30 @@
+{
+ "type": "object",
+ "description": "稳定性检查：整体测试命令连跑至少 3 次，每次都全过、结果一样才算稳定。只跑不改。",
+ "additionalProperties": false,
+ "required": ["decide", "summary", "runs", "flaky"],
+ "properties": {
+  "decide": {"enum": ["通过", "需修改"]},
+  "summary": {"type": "string", "minLength": 1},
+  "runs": {
+   "type": "array", "minItems": 3,
+   "items": {
+    "type": "object", "additionalProperties": false,
+    "required": ["summary_line", "passed", "failed", "failing_tests"],
+    "properties": {
+     "summary_line": {"type": "string", "minLength": 1, "description": "这一次的汇总行原文"},
+     "passed": {"type": "integer", "minimum": 0},
+     "failed": {"type": "integer", "minimum": 0},
+     "failing_tests": {"type": "array", "items": {"type": "string"}}
+    }
+   }
+  },
+  "flaky": {"type": "array", "items": {"type": "string"}, "description": "时过时不过的测试：测试名和每次的结果、猜测的原因（时间、顺序、外部资源、没规整的字段）"},
+  "task": {"type": "string", "minLength": 1, "description": "需修改时必填：自包含的修复要求"}
+ },
+ "allOf": [
+  {"if": {"properties": {"decide": {"const": "需修改"}}, "required": ["decide"]}, "then": {"required": ["task"]}},
+  {"if": {"properties": {"decide": {"const": "通过"}}, "required": ["decide"]},
+   "then": {"properties": {"flaky": {"maxItems": 0}, "runs": {"items": {"properties": {"failed": {"const": 0}, "failing_tests": {"maxItems": 0}}}}}}}
+ ]
+}

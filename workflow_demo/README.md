@@ -5,11 +5,13 @@
 | 类 | 流程（.wf） | 入口（.zs） |
 |---|---|---|
 | 新建项目 | `project_workflow.wf`、`project_meeting_workflow.wf`、`feature_workflow.wf` | `run_project.zs`、`run_project_meeting.zs`、`run_confirm_p1.zs` |
-| 改已有项目 | `change_workflow.wf`、`refactor_workflow.wf`、`frontend_workflow.wf` | `run_change.zs`、`run_refactor.zs`、`run_frontend.zs` |
+| 改已有项目 | `change_workflow.wf`、`refactor_workflow.wf`、`frontend_workflow.wf`、`testing_workflow.wf` | `run_change.zs`、`run_refactor.zs`、`run_frontend.zs`、`run_testing.zs` |
 | 会议 | `meeting_workflow.wf` | `meeting.zs`（会议页用）、`run_meeting.zs` |
 | 改代码和提交 | `code_accept.wf`、`commit.wf` | `run_code_accept.zs`、`run_commit.zs` |
 | 早期示例 | `workflow.wf`、`cost_workflow.wf` | `run.zs`、`run_cost.zs`、`run_fresh.zs` |
 
+- 只跑过一次的实验入口在 `experiments/`（Fable 架构对比、多项目试跑、早期的按成本分配等），留作对照，不再维护。
+  工作目录仍是 `workflow_demo`，里面的 `编排执行 x.wf` 照常按这里找流程。
 - 角色卡在 `agents/`，按用途分类，目录见 `agents/CATALOG.md`。卡的 `agent.json` 里有 `category`，`agents` 工具和查看器的换卡下拉按它分组。
 - 格式在 `formats/`。
 - 机械步骤（不调模型）：节点里写 `指令 命令名 键=值 …`，由内置的机器人（ROBOT）跑命令表里流程能用的命令，不建卡。见 `agents/CATALOG.md` 末尾。
@@ -35,11 +37,13 @@
 
 | 流程 | 用途 | 入口示例 |
 |---|---|---|
-| `workflow.wf` / `cost_workflow.wf` | 从一句需求做一个模块：接口约定 → 审查 → 分配（按成本）→ 实现 → 验收 | `run_cost.zs`、`run_algo.zs` |
+| `workflow.wf` / `cost_workflow.wf` | 从一句需求做一个模块：接口约定 → 审查 → 分配（按成本）→ 实现 → 验收 | `run_cost.zs`、`experiments/run_algo.zs` |
 | `feature_workflow.wf` | 在已有项目上按写好的设计加功能（可以跨多个模块） | `run_confirm_p1.zs` |
 | `refactor_workflow.wf` | 重构已有代码，行为不变 | `run_refactor.zs` |
 | `code_accept.wf` | 改代码验收：在 agent_mcp 的 git 工作树（`work/<wt>`，只有提交过的文件）里改代码 → 查改动范围（超出 allow 返工）→ 工作树里跑测试、HEAD 副本里跑基线、对照失败 → 验收员 ACCEPTOR 按清单验收（把握低或依据抽查对不上换 ACCEPTOR_SENIOR，还低就交给人）→ 需修改返工（最多 2 次）→ 暂存我的改动 → 停下等人提交。机械步骤都是指令节点 | `run_code_accept.zs` |
 | `commit.wf` | 提交：代码已经改好只差提交。我的改动 → 查密钥 → 暂存 → 暂存版跑测试、HEAD 副本跑基线、对照失败 → 有新挂交失败分析员 TRIAGE 后停下；没新挂由记录员 SCRIBE 写提交说明 → 停下等人用 git_commit 提交。哪一步不对都直接停下交给人 | `run_commit.zs` |
+| `testing_workflow.wf` | 给没有测试的老站补特征测试（本机副本、接口层加真浏览器、截图），跑完写 CONTRACT.json（含 test_cmd），之后交给改项目或重构流程 | `run_testing.zs` |
+| `fe_check.wf` | 前端检查：找已有网站前端**现在的问题**（测试流程是把现状记成测试，不判断对不对）。摸底（页面、登录，写 `fe_check/serve.sh`）→ 每页机器巡检（控制台报错、请求失败、三种宽度截图、横向滚动、截字、超出边界、残留文字、死链、axe 可访问性）+ 看图检查 → 交互检查（Playwright 脚本点一遍）→ 汇总成带依据的问题清单（停下等人确认）→ 抽查依据（对不上重判）→ `fd.task` 交给改项目流程。只用正常输入，安全检查不在这里 | `run_fe_check.zs` |
 | `meeting_workflow.wf` | AI 会议：参会角色按顺序轮流发言（可以有人：`HUMAN`），可点名追问，主持人每轮判断要不要再开一轮（最多三轮），最后出结论 | `run_meeting.zs` |
 | `frontend_workflow.wf` | 给已有 JSON 接口的后端做前端：界面设计 → 设计评审会 → 按结论改设计 → 按页面实现和验收（jsdom 加载真实页面、请求打到真后端）→ 端到端测试 → 整体验收 | `run_frontend.zs` |
 | `project_workflow.wf` | 从一句需求做出多模块项目：架构设计 → 架构审查 → 按模块依次（分配 → 实现 → 模块验收，不过就模块内返工；接口在架构里一次约定好，实现和约定不一致就返工）→ 集成测试（场景写成测试）→ 集成验收 | `run_project.zs` |
@@ -67,6 +71,35 @@
 `agents/HUMAN` 是人的卡：`agent.json` 里 `"model": "human"`。受控运行轮到人的卡就停下（不管模式和确认规则），
 在查看器上按格式交结果；这一步不能「执行」，要让 AI 代答就换卡或给这个角色换模型。不受控的运行碰到人直接报错。
 离线测试：`tests/tools/test_wf_meeting.py`。
+
+**会议只读看代码。** `meeting.zs` 可选参数 `repo`（会议页「开会」表单的「代码目录」）：一个目录，相对 `workflow_demo` 或绝对路径，
+要在 agent_mcp 仓库下面（不许 `~`、`/`、家目录、含凭据的目录，校验用 `tools.zcode_tool.check_workdir`）。传了以后入口设流程变量
+`meeting_repo`，`verbs/workflow/_agents.py` 把这次运行里 cli:claude / cli:codex / cli:agy 卡的调用（发言、追问、主持判断、结论）
+换成 `agentic.sandbox = repo-read-only`、cwd 就是这个目录：claude 只开 Read/Grep/Glob 和只读 Bash（ls、cat、head、tail、wc、grep、rg、
+git status/diff/log/show），`dontAsk`、拒 Edit/Write；codex 用 read-only 沙箱；agy deny `write_file(*)`、只放这几条命令。
+三家跑完都比对目录（在 git 里只比 git 认的文件），被改了这一步报错。任务后面自动加一句「可以在 <repo> 里只读查看代码…引用代码时写 文件:行」，
+仍按原格式（speech 等）提交。超时默认 600 秒，`repo_timeout` 参数或环境变量 `DSL_MEETING_REPO_TIMEOUT` 可调。别的模型（goose、GLM）
+照旧纯问答、不加那句；人不受影响。不传 `repo` 和原来完全一样。离线测试：`tests/tools/test_wf_meeting_repo.py`。
+
+**前端检查。** `run_fe_check.zs` 默认从 agent_mcp 仓库开 git 工作树 `work/<project>`（`wt=开`，工作树里没有 `app.db` 这类没提交的真实数据），
+检查 kg_v4；别的站点 `wt=关`，自己把站点复制进 `work/<project>`，`content` 写站点说明。检查用的东西都在 `work/<project>/fe_check/`：
+摸底的人写 `serve.sh`（`prepare` 建库、灌假数据、建测试账号，只在摸底时跑；`start` 只起服务、要快；`stop` 停干净），
+机器巡检写 `scan.json` 和 `shots/`，交互检查写 `interact/*.py`（`def run(page, ctx)`）和 `interact.json`。
+机械步骤是指令节点：`fe_serve`、`fe_scan`（一页一次，并进 scan.json）、`fe_interact`（一个脚本一次）、`fe_verify`（抽查依据：
+`scan#编号`、`interact:脚本`、截图路径、`文件:行`），都在 `scripts/cmd/fe_tools.py`，用 `/opt/kg_pw_venv` 里的 Playwright；
+页面要访问别的主机时一律挡掉并记一笔，不访问外网。可访问性扫描要 axe-core（`npm install --prefix data/tmp/fe_vendor axe-core@4`，没装就跳过并在结果里说明）。
+卡：FE_SURVEYOR（摸底）、FE_INSPECTOR（看图）、FE_INTERACTOR（交互）都是 sonnet；FE_QA（汇总）是 Codex sol，跟前面三张不是同一个模型。
+格式：`fe_survey`、`fe_review`、`fe_interact`、`fe_findings`（问题条目带严重程度、依据、把握；有问题必须写 `task`）。
+离线测试：`tests/tools/test_fe_tools.py`（在有毛病的小站上真跑四个指令）、`tests/tools/test_wf_fe_check.py`（流程剧本）。
+
+**谁做的（人员账号）。** 每人一个名字和自己的口令（`tools/trace_users.py`，账号文件 `~/.config/agent_mcp/trace_users.json`，
+只存加盐哈希）。在服务器上自己跑 `python -m tools.trace_users add 张三`，口令只在终端里显示一次；`reset` 换口令、`remove` 删账号，
+已登录的会话随之失效。查看器登录时输入自己的口令，交结果、执行、通过、打回、暂停这些操作在记录里就是 `viewer:张三`，
+页面上每一步标出谁做的，顶上显示「当前：张三」；MCP 连接器的密钥填自己的口令，记录里是 `workflow_ctl:张三`。
+公共口令（TRACE_TOKEN）和原来的 MCP 密钥照旧能用，记作不具名的 `viewer`、`workflow_ctl`。
+一个对话里扮演不同的人：MCP 会改动的工具都有可选参数 `who`（如 `approve(..., who="李四")`），这一次就记成自报的
+`workflow_ctl~李四`（`~` 表示没核对过，查看器上显示「李四（自报）」），不用建账号。
+现在只记「谁做的」，还不按人放行（谁都能交任何一步）。离线测试：`tests/tools/test_trace_users.py`。
 
 **前端。** `frontend_workflow.wf` 全自动跑完，人在查看器上随时介入（暂停、确认规则、替某一步交结果、退回）；想在评审会上发言就把 `HUMAN` 加进 `review_attendees`。
 入口要设 `content backend stack goal project web_dir test_cmd review_attendees`，可选 `designer moderator page_engineer page_qa`。

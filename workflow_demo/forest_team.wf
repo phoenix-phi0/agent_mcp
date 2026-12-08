@@ -1,0 +1,28 @@
+# 决策森林分工版：FOREST_WRITER（sonnet）定方向 → 每个方向交给 FOREST_WORKER（haiku）写候选并 try 评测 → sonnet 合并、eval 保存最好。
+# 入口要设：project（work 下的目录，里面要有 forest_tool.py、data/、baseline.json，以及已经评过一次的 best.json）
+# 每轮的合并结果记进 history；continue=否 或跑满 4 轮就停。测试集由人在流程外统一评。
+清空 history
+标记:r
+定方向
+    任务 定方向：读参考文本 history（前几轮的合并结果）和当前最好森林（forest_tool.py best），判断差距在哪，定 2 到 4 个互不重叠的方向，每个写成交给 Haiku 的具体做法。按格式交
+    角色 FOREST_WRITER
+    文本 history
+    格式 forest_plan
+    记录 plan
+清空 tries
+遍历 d 于 plan.directions
+    试方向
+        任务 方向 {d.id}（{d.name}）：{d.instructions}。在当前最好森林上改，候选文件名以 {d.id}_ 开头，用 python forest_tool.py try 评测（不要用 eval），试 2 到 5 个变体，按格式交
+        角色 FOREST_WORKER
+        格式 forest_try
+        记录 t
+    存储 tries direction=t.direction best_file=t.best_file best_cov=t.best_cov findings=t.findings
+合并
+    任务 合并：参考文本 tries 是这一轮各方向 Haiku 试出的最好候选和发现，plan 是你定的方向。把有效的改动合进最好森林，写成 merge 开头的文件用 python forest_tool.py eval 评测（会自动保存新的最好），按格式交
+    角色 FOREST_WRITER
+    文本 history tries plan
+    格式 forest_round
+    记录 rd
+存储 history best=rd.best_val_cov kept=rd.kept tried=rd.tried next=rd.next
+如果 rd.continue == 是
+    跳转 r 最大 3 用完继续

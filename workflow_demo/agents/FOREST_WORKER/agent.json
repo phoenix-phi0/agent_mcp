@@ -1,0 +1,25 @@
+{
+  "model": "cli:claude/haiku",
+  "cost": 1,
+  "category": "实现",
+  "description": "决策森林执行者（haiku）。按 FOREST_WRITER 定的一个方向，在最好森林上写几个候选，用 forest_tool.py try 评测（不改最好），交回最好的候选和发现（格式 forest_try）。只用于 forest_team.wf。",
+  "packages": [],
+  "skills": [
+    "skills/forest.md"
+  ],
+  "agentic": {
+    "cwd": "work/{project}",
+    "allowed_tools": [
+      "Read",
+      "Write",
+      "Edit",
+      "Glob",
+      "Bash(ls:*)",
+      "Bash(python forest_tool.py:*)",
+      "Bash(python3 forest_tool.py:*)"
+    ],
+    "timeout": 1500,
+    "max_turns": 40,
+    "venv": false
+  }
+}

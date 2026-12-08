@@ -287,7 +287,9 @@ def command_tests():
         names = [t['name'] for t in s.req('tools/list')['result']['tools']]
         check({'cmd_list', 'cmd_run'} <= set(names), '开启指令工具')
         listing, _ = s.call('cmd_list', {})
-        check('run_test' in listing and 'restart_check' not in listing and 'glob=' in listing, '列表按权限过滤并描述参数', listing)
+        check('run_test' in listing and 'restart_check' not in listing and 'glob=' not in listing, '短列表按权限过滤', listing)
+        detail, _ = s.call('cmd_list', {'name': 'run_test'})
+        check('glob=' in detail and 'path:' in detail, '单条参数详情', detail)
         result, _ = s.call('cmd_run', {'name': 'echo_safe', 'args': {'value': 'hello'}})
         check(json.loads(result)['output'] == 'hello' and json.loads(result)['status'] == 'ok', 'read 指令可执行', result)
         for extra in ({}, {'caller': 'tool_call', 'extra': True}):
@@ -406,8 +408,8 @@ def probe_tests():
               "argv：exec -m gpt-6-luna -s read-only，默认 medium，stdin 读提示词，没有 --dangerously*", a)
         check(any("mcp_servers.gsb_read_files.command=" in x for x in a)
               and any("mcp_servers.gsb_read_files.args=" in x for x in a)
-              and any('GSB_TOOLS_ONLY="read_files"' in x or "GSB_TOOLS_ONLY=read_files" in x for x in a),
-              "默认挂 gsb_read_files MCP（仅 read_files）", a)
+              and any('GSB_TOOLS_ONLY="read_files,search"' in x for x in a),
+              "默认挂 gsb_read_files MCP（read_files + search，GSB_PROBE_SEARCH=0 才只给 read_files）", a)
         check(a[a.index("-C") + 1] == str(TMP) and c["cwd"] == str(TMP), "默认工作目录是服务器 cwd", c["cwd"])
         check(c["prompt"].startswith("你是一个只读探针") and "只读" in c["prompt"] and "path:line" in c["prompt"]
               and c["prompt"].rstrip().endswith("OK 看看第二行"), "固定只读前言 + 任务", c["prompt"][:200])
@@ -551,9 +553,11 @@ def probe_claude_tests():
               "argv：-p plan haiku strict-mcp tools", a)
         mcp = a[a.index("--mcp-config") + 1]
         settings = a[a.index("--settings") + 1]
-        check(mcp.endswith("probe_claude_mcp.json") and Path(mcp).is_file()
+        # mcp 配置是按探针另写的一份（在 tools/probe_claude_mcp.json 基础上写入工具子集），不是原文件
+        check(mcp.endswith(".mcp.json") and Path(mcp).is_file()
+              and '"GSB_TOOLS_ONLY": "read_files,search"' in Path(mcp).read_text(encoding="utf-8")
               and settings.endswith("probe_claude_settings.json"),
-              "挂了 tools/ 下的 mcp + settings", (mcp, settings))
+              "挂了按探针生成的 mcp 配置（read_files + search）+ tools/ 下的 settings", (mcp, settings))
         check(c["enable_mcp"] == "0" and not c["secret_seen"]
               and "HOME" in c["env_keys"] and "PATH" in c["env_keys"]
               and not any(k in c["env_keys"] for k in ("GH_TOKEN", "ZAI_CODING_PLAN_API_KEY",
@@ -1822,10 +1826,10 @@ def main():
         s.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
         r = s.req("tools/list")
         names = [t["name"] for t in r["result"]["tools"]]
-        check(names == ["read_files", "multi_edit", "run_wait", "wait_pid",
+        check(names == ["read_files", "search", "multi_edit", "run_wait", "wait_pid",
                         "list_iface_templates", "check_iface_template", "write_iface_template"]
               and all(t["inputSchema"]["type"] == "object" for t in r["result"]["tools"]),
-              "tools/list 有基础工具 + multi_edit + iface 模板三工具和 schema", names)
+              "tools/list 有基础工具（含 search）+ multi_edit + iface 模板三工具和 schema", names)
         d0 = {t["name"]: t for t in r["result"]["tools"]}
         check(all(d0[n]["description"].startswith("优先用本工具")
                   for n in ("read_files", "multi_edit", "run_wait", "wait_pid")),

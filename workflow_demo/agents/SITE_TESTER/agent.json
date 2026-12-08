@@ -1,0 +1,44 @@
+{
+  "model": "cli:claude/sonnet",
+  "cost": 3,
+  "effort": "medium",
+  "description": "老站补测试的工程师（sonnet）。把已有站点在本机隔离起来，搭测试框架；按测试项给现在的行为写接口层和真浏览器测试、截图基线、跨页面场景。只写测试目录 tests_char/，不改站点代码。",
+  "packages": [],
+  "skills": [
+    "skills/characterization.md"
+  ],
+  "agentic": {
+    "cwd": "work/{project}",
+    "allowed_tools": [
+      "Read",
+      "Write",
+      "Edit",
+      "Glob",
+      "Grep",
+      "Bash(ls:*)",
+      "Bash(mkdir:*)",
+      "Bash(chmod:*)",
+      "Bash(file:*)",
+      "Bash(./tests_char/run.sh:*)",
+      "Bash(./tests_char/serve.sh:*)",
+      "Bash(curl -s http://127.0.0.1:*)",
+      "Bash(curl -s http://localhost:*)",
+      "Bash(docker compose:*)",
+      "Bash(php:*)",
+      "Bash(composer install:*)",
+      "Bash(sqlite3:*)",
+      "Bash(node:*)",
+      "Bash(npm install:*)",
+      "Bash(python -m pytest:*)",
+      "Bash(python -m playwright install:*)",
+      "Bash(pip install:*)"
+    ],
+    "timeout": 2400,
+    "max_turns": 90,
+    "venv": true,
+    "mcp_tools": [
+      "probe"
+    ]
+  },
+  "category": "测试"
+}

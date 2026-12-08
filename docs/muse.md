@@ -96,7 +96,7 @@ musebatch.set_task(job_id, 0, error="卡在哪里、为什么", status="failed")
 - **output 是结果 JSON，不是聊天回复**。mbatch 写回的是最后的回复原文，musebatch 写回的是按 Schema 的 JSON 对象。
 - **合格就结束，不用 finish**。真去调 `finish` 只会回「已经结束了」。如果认领后放弃不做，用 `set_task(..., status="failed")` 写原因，不要用 finish。
 - **不合格什么都没写**：可以放心反复改、反复交，不用重新认领。
-- **认领后 30 分钟没写回**，`reclaim_stuck` 会把任务退回 queued，下一轮再派。如果流程已经不等了，就直接取消。做大活超过 30 分钟时要知道这一点：被退回以后，你手上那份写回时会报「要先 claim」或「不用交了」。
+- **认领后 15 分钟没写回**，`reclaim_stuck` 会把任务退回 queued，下一轮再派。如果流程已经不等了，就直接取消。做大活超过 15 分钟时要知道这一点：被退回以后，你手上那份写回时会报「要先 claim」或「不用交了」。
 
 ---
 

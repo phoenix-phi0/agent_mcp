@@ -1,0 +1,14 @@
+# 简便运算：SHORTCUT_WRITER（fable）看专家输入输出统计，手写决策列表（常见输入走常数/线性/少量神经元），sc_tool.py 评测（只看验证集）。
+# 入口要设：project（work 下的目录，里面要有 sc_tool.py、RULES.md；数据在 data/tmp/attn_exp/sc_data）
+# 每轮交 shortcut_round，记进 history；continue=否 或跑满 3 轮就停。测试集由人在流程外用 final 复核。
+清空 history
+标记:r
+写一轮简便运算
+    任务 按 RULES.md 给 sc_tool.py experts 列出的每个专家手写简便运算规则，在整体误差预算内让平均计算量尽量小（用 best 看当前最好）。先读参考文本 history（前几轮试过什么），这一轮做 4 到 10 次评测，写清楚从数据里看到的规律，最后按格式交
+    角色 SHORTCUT_WRITER
+    文本 history
+    格式 shortcut_round
+    记录 rd
+存储 history best=rd.best findings=rd.findings tried=rd.tried next=rd.next
+如果 rd.continue == 是
+    跳转 r 最大 2 用完继续

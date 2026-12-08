@@ -1,0 +1,33 @@
+# 实验流程：EXP_DESIGNER（Fable）设计 → EXP_RUNNER（sonnet）实现并在 Colab 上跑（每次调用最多 1 小时，没跑完就交「等待中」再接着等）→ EXP_DESIGNER 评审下结论；需修改最多返工 1 次。
+# 入口要设：project（work 下的目录，里面有 README.md、colab_tool.py、kit/）、question（要回答的研究问题）
+清空 feedback
+设计实验
+    任务 研究问题：{question}。先读工作目录里的 README.md 和已有结果文件，再按格式交一份能在预算内跑完、能直接用数字判的实验设计
+    角色 EXP_DESIGNER
+    格式 exp_design
+    记录 design
+标记:r
+实现并运行
+    任务 按参考文本 design 的设计实现并运行实验（feedback 里有评审的返工要求时优先处理）。先读 README.md；提交 Colab 前必须 localtest；跑完按格式交结果
+    角色 EXP_RUNNER
+    文本 design feedback
+    格式 exp_run
+    记录 run
+标记:w
+如果 run.state == 等待中
+    继续等
+        任务 继续等：上一次你交了「等待中」（参考文本 run 里有任务号和已做的事）。用 python colab_tool.py wait 接着等同一个任务号，跑完 show 结果、整理成表；失败就看 run.log 修了再交（注意次数）。按格式交
+        角色 EXP_RUNNER
+        文本 design feedback run
+        格式 exp_run
+        记录 run
+    跳转 w 最大 6 用完继续
+评审结果
+    任务 研究问题：{question}。参考文本 design 是你的设计，run 是执行结果。逐条对照通过标准评审，下结论，按格式交
+    角色 EXP_DESIGNER
+    文本 design run
+    格式 exp_review
+    记录 review
+如果 review.decide == 需修改
+    存储 feedback revision=review.revision
+    跳转 r 最大 1 用完继续

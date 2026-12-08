@@ -1,0 +1,72 @@
+{
+ "type": "object",
+ "description": "测试环境：把已有站点在本机隔离起来、能起能停，测试框架搭好、测试命令能跑通。只加测试目录里的东西，不改站点代码。",
+ "additionalProperties": false,
+ "required": ["status", "summary", "site", "serve", "test_cmd", "harness", "data", "stubs", "files", "verification", "blockers"],
+ "properties": {
+  "status": {"enum": ["完成", "无法完成"], "description": "站点起得来、首页能打开、测试命令能跑通才写完成"},
+  "summary": {"type": "string", "minLength": 1},
+  "site": {
+   "type": "object", "additionalProperties": false,
+   "required": ["stack", "encoding", "entry_url"],
+   "properties": {
+    "stack": {"type": "string", "minLength": 1, "description": "读代码看到的：语言和版本、框架或 CMS、数据库、前端库"},
+    "encoding": {"type": "string", "minLength": 1, "description": "源文件和页面的编码（UTF-8、Shift_JIS、EUC-JP，混用的写清哪些）"},
+    "entry_url": {"type": "string", "minLength": 1, "description": "本机副本的首页地址，如 http://127.0.0.1:18080/"}
+   }
+  },
+  "serve": {
+   "type": "object", "additionalProperties": false,
+   "required": ["start", "stop", "health", "notes"],
+   "properties": {
+    "start": {"type": "string", "minLength": 1, "description": "起服务的命令（固定是测试目录里的 serve.sh start）"},
+    "stop": {"type": "string", "minLength": 1},
+    "health": {"type": "string", "minLength": 1, "description": "怎么判断起好了：请求哪个地址、期望什么状态码"},
+    "notes": {"type": "string", "description": "端口、容器、要先装什么"}
+   }
+  },
+  "test_cmd": {"type": "string", "minLength": 1, "description": "整体测试命令：自己起服务、跑全部测试、停服务；退出码 0 表示全过"},
+  "harness": {
+   "type": "object", "additionalProperties": false,
+   "required": ["http", "browser", "screenshots", "layout"],
+   "properties": {
+    "http": {"type": "string", "minLength": 1, "description": "接口层测试用什么写、怎么发请求、怎么带会话"},
+    "browser": {"type": "string", "minLength": 1, "description": "浏览器层测试用什么（真浏览器，如 Playwright + Chromium）、怎么起"},
+    "screenshots": {"type": "string", "minLength": 1, "description": "截图基线放哪、怎么比对、阈值、怎么更新基线"},
+    "layout": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["path", "purpose"],
+     "properties": {"path": {"type": "string", "minLength": 1}, "purpose": {"type": "string", "minLength": 1}}}}
+   }
+  },
+  "data": {
+   "type": "object", "additionalProperties": false,
+   "required": ["source", "reset", "accounts"],
+   "properties": {
+    "source": {"type": "string", "minLength": 1, "description": "测试库的数据从哪来（建表脚本加假数据）。不用真实的个人信息"},
+    "reset": {"type": "string", "minLength": 1, "description": "每次测试前怎么把库恢复到同一个状态"},
+    "accounts": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["role", "how"],
+     "properties": {"role": {"type": "string", "minLength": 1}, "how": {"type": "string", "minLength": 1, "description": "测试账号怎么建、测试里怎么登录（只写假账号）"}}}}
+   }
+  },
+  "stubs": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["what", "how"],
+   "properties": {"what": {"type": "string", "minLength": 1, "description": "挡掉的外部东西：统计、广告、reCAPTCHA、外部字体、发邮件、支付"},
+    "how": {"type": "string", "minLength": 1}}}},
+  "files": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["path", "purpose"],
+   "properties": {"path": {"type": "string", "minLength": 1}, "purpose": {"type": "string", "minLength": 1}}},
+   "description": "新建的文件，都要在测试目录里"},
+  "verification": {
+   "type": "object", "additionalProperties": false,
+   "required": ["executed", "method", "result"],
+   "properties": {
+    "executed": {"type": "boolean"},
+    "method": {"type": "string", "description": "实际运行的命令"},
+    "result": {"type": "string", "description": "起服务、请求首页的状态码、测试命令的汇总行原文"}
+   }
+  },
+  "blockers": {"type": "array", "items": {"type": "string"}, "description": "起不来或跑不通的原因，要人处理的（缺镜像、缺数据库转储、要密钥）。完成时为空"},
+  "fix_for": {"type": "string", "description": "返工时：针对哪一条"}
+ },
+ "allOf": [
+  {"if": {"properties": {"status": {"const": "完成"}}, "required": ["status"]},
+   "then": {"properties": {"blockers": {"maxItems": 0}, "verification": {"properties": {"executed": {"const": true}}}}}}
+ ]
+}

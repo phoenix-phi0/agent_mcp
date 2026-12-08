@@ -1,0 +1,27 @@
+{
+  "model": "cli:claude/fable",
+  "cost": 5,
+  "category": "实现",
+  "description": "简便运算写手（fable）。在 work/{project} 里看 MoE 专家的输入输出统计（sc_tool.py groups/inspect，只看验证集），手写决策列表：常见输入走常数、线性或少量神经元，其余走完整专家，在误差预算内尽量省计算；一轮交一次 shortcut_round。只用于 shortcut_workflow.wf。",
+  "packages": [],
+  "skills": [
+    "skills/shortcut.md"
+  ],
+  "effort": "medium",
+  "agentic": {
+    "cwd": "work/{project}",
+    "allowed_tools": [
+      "Read",
+      "Write",
+      "Edit",
+      "Glob",
+      "Grep",
+      "Bash(ls:*)",
+      "Bash(python sc_tool.py:*)",
+      "Bash(python3 sc_tool.py:*)"
+    ],
+    "timeout": 3000,
+    "max_turns": 80,
+    "venv": false
+  }
+}

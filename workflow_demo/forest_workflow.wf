@@ -1,0 +1,14 @@
+# 决策森林：FOREST_WRITER（sonnet，带探针，探针默认是 Haiku）一轮一轮手写森林，用 work/{project}/forest_tool.py 评测（只看验证集）。
+# 入口要设：project（work 下的目录，里面要有 forest_tool.py、data/、baseline.json，以及已经评过一次的 best.json）
+# 每轮交 forest_round，记进 history 给下一轮看；continue=否 或跑满 5 轮就停。测试集由人在流程外统一评。
+清空 history
+标记:r
+写一轮森林
+    任务 改进决策森林，让验证集平均覆盖超过当前最好（用 forest_tool.py best 看）。按「这一轮怎么做」来：先读参考文本 history（前几轮试过什么、保留了什么），再用工具评测，需要时派探针（Haiku）分析残差。这一轮做 4 到 8 次评测，最后按格式交
+    角色 FOREST_WRITER
+    文本 history
+    格式 forest_round
+    记录 rd
+存储 history best=rd.best_val_cov kept=rd.kept tried=rd.tried next=rd.next
+如果 rd.continue == 是
+    跳转 r 最大 4 用完继续

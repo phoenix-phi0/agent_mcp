@@ -1,0 +1,16 @@
+{
+  "model": "cli:claude/fable",
+  "cost": 30,
+  "category": "架构",
+  "description": "实验设计者（Claude Fable 5.2，中等思考强度，只读）。读工作目录里的 README 和已有结果，设计机器学习对比实验（假设、模型、数据、训练、评价、通过标准、预算），并评审执行结果、下结论。用于 experiment_workflow.wf（格式 exp_design / exp_review）。",
+  "packages": [],
+  "skills": [],
+  "effort": "medium",
+  "agentic": {
+    "cwd": "work/{project}",
+    "allowed_tools": ["Read", "Glob", "Grep"],
+    "timeout": 2400,
+    "max_turns": 40,
+    "venv": false
+  }
+}

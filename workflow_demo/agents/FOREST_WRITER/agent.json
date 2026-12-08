@@ -1,0 +1,30 @@
+{
+  "model": "cli:claude/sonnet",
+  "cost": 3,
+  "category": "实现",
+  "description": "决策森林写手（sonnet，带探针，探针默认是 Haiku）。在 work/{project} 里用 forest_tool.py 评测（只能看验证集），手写决策列表森林，把残差分析、按层找规律这类阅读活派给 Haiku 探针；一轮交一次 forest_round。只用于 forest_workflow.wf。",
+  "packages": [],
+  "skills": [
+    "skills/forest.md"
+  ],
+  "effort": "medium",
+  "agentic": {
+    "cwd": "work/{project}",
+    "allowed_tools": [
+      "Read",
+      "Write",
+      "Edit",
+      "Glob",
+      "Grep",
+      "Bash(ls:*)",
+      "Bash(python forest_tool.py:*)",
+      "Bash(python3 forest_tool.py:*)"
+    ],
+    "timeout": 3000,
+    "max_turns": 80,
+    "venv": false,
+    "mcp_tools": [
+      "probe"
+    ]
+  }
+}

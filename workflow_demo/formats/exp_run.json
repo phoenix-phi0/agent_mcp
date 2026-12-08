@@ -1,0 +1,15 @@
+{
+  "type": "object",
+  "description": "实验执行结果（执行者交给设计者评审）。",
+  "additionalProperties": false,
+  "required": ["state", "status", "job_ids", "what_done", "results_md", "deviations", "issues"],
+  "properties": {
+    "state": {"type": "string", "enum": ["完成", "等待中"], "description": "Colab 任务还在排队或运行、这次调用快到时间（约 45 分钟）就交「等待中」，流程会再叫你接着等；结果到手（或确定失败）交「完成」"},
+    "status": {"type": "string", "enum": ["成功", "失败"], "description": "拿到了设计要求的结果是成功；没跑出来是失败"},
+    "job_ids": {"type": "array", "items": {"type": "string"}, "description": "colab_tool 返回的任务号"},
+    "what_done": {"type": "string", "maxLength": 3000, "description": "写了哪些文件、做了哪些自测、提交了什么"},
+    "results_md": {"type": "string", "maxLength": 8000, "description": "结果表（Markdown），数字照抄 run.log 或取回的结果文件，注明出处（文件名）"},
+    "deviations": {"type": "string", "maxLength": 2000, "description": "和设计不一样的地方及原因；没有写「无」"},
+    "issues": {"type": "string", "maxLength": 2000, "description": "遇到的问题、没做完的部分；没有写「无」"}
+  }
+}

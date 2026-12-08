@@ -1,0 +1,126 @@
+# 给没有测试的老站补特征测试：记下站点现在的行为，以后改项目流程、重构流程靠它判断「改了没坏」。
+# 环境搭建（本机隔离副本 + 测试框架，tests_char/serve.sh、tests_char/run.sh）→ 环境核对（起不来最多返工 2 次，再不行就停下等人）
+# → 现状摸底（入口、登录、跨页面流程、数据表、外部调用、每次会变的字段）
+# → 测试范围（架构师按风险分测试项）→ 范围审查（最多改 2 轮，用完继续）
+# → 按测试项依次：写测试（接口层 + 真浏览器 + 截图，只用正常输入）→ 测试验收（不过就返工，每项最多 3 轮）
+# → 端到端场景 → 稳定性检查（连跑 3 次，不稳就修，最多 2 轮）
+# → 约定整理（architecture 格式，记的是现状；risks 写现状问题清单）→ 约定核对（最多修 2 轮）。入口脚本跑完写 CONTRACT.json
+# 只改 {test_dir}；安全测试不在这里（只用正常输入），留给安全诊断流程。
+# 入口脚本要设：content project goal test_dir test_cmd
+# 可选：tester（默认 SITE_TESTER）、surveyor（默认 SITE_SURVEYOR）、qa（默认 SITE_QA）、reviewer（默认 REVIEWER_GPT）
+环境搭建
+    任务 测试环境搭建：给 work/{project} 里已有的站点补测试，第一步把它在本机隔离起来、搭好测试框架。站点说明：{content}。约束：{goal}。按固定约定在 {test_dir} 里写 serve.sh（start 起本机副本并等首页能打开，stop 停干净）和 run.sh（起服务、重置测试数据、跑 {test_dir} 里全部测试、停服务，退出码 0 表示全过），测试数据用建表脚本加假数据。接口层和浏览器层（真浏览器，如 Playwright + Chromium）的测试框架都要能跑，先放一个打开首页的冒烟测试。整体测试命令：{test_cmd}，跑通它。外部的统计、广告、验证码、发邮件、支付在测试侧挡掉。起不来就把原因写进 blockers，status 写无法完成
+    角色 {tester 或 SITE_TESTER}
+    格式 test_env
+    记录 env
+标记:e
+环境核对
+    任务 测试环境核对：只看只跑，不改文件。参考文本 env 是测试环境记录。逐项核对：1 亲手跑 {test_dir}/serve.sh start，请求首页看状态码，再 stop，确认停干净；2 跑 {test_cmd}，退出码 0，汇总行原文写进 evidence，看它是不是自己起停服务、每次重置数据；3 冒烟测试真打到本机副本、浏览器层真起了浏览器；4 新加的文件都在 {test_dir} 里，站点自己的文件没有改动（git status 或逐个对照）；5 测试数据是假数据，没有真实个人信息，没有从站点配置抄来的密码和密钥；6 env 里写的 blockers 为空、status 是完成。checked 里只要有一项是不满足或未验证，decide 就必须是需修改，task 写成工程师能照做的返工要求
+    角色 {qa 或 SITE_QA}
+    文本 env
+    格式 module_acceptance
+    记录 echeck
+如果 echeck.decide == 需修改
+    环境返工
+        任务 {echeck.task}。站点在 work/{project}，只改 {test_dir} 里的文件，不改站点代码。约束：{goal}。改完跑 {test_cmd}。交完整的测试环境记录，fix_for 写针对哪一条；还是起不来就把原因写进 blockers
+        角色 {tester 或 SITE_TESTER}
+        文本 env echeck
+        格式 test_env
+        记录 env
+    跳转 e 最大 2
+现状摸底
+    任务 现状摸底：work/{project} 里的站点，只看不改。站点说明：{content}。参考文本 env 是测试环境记录（怎么起停、首页地址、测试账号）。先读代码列出所有对外入口（页面、表单提交目标、接口、下载、上传、后台；代码里有但页面上点不到的也列），再用 {test_dir}/serve.sh 起本机副本，用正常数据实际点一遍核对，补上漏的，用完停掉。写清每个入口的参数、要不要登录、副作用、风险；跨页面的流程（登录、三段式表单、下单、后台增删改）写成 flows，expect 写现在实际看到的结果；每次会变的字段写进 volatile；看不清的写进 unknowns。只用正常输入，不发攻击输入
+    角色 {surveyor 或 SITE_SURVEYOR}
+    文本 env
+    格式 site_survey
+    记录 survey
+测试范围
+    任务 补测试的范围：参考文本 survey 是现状摸底，env 是测试环境。把入口分成测试项（最多 12 项，按风险排，高的在前；一项是一组相关的入口，比如登录和登出、一个三段式表单），每项写接口层用例、浏览器操作用例和要截图的页面，用例都只用正常输入、断言现在的行为。normalize 按 survey.volatile 写怎么规整每次会变的字段；conventions 写所有测试共同的写法（文件放哪、命名、怎么登录、每个测试前怎么重置数据）；flows 按 survey.flows 写跨页面场景；不测的入口写进 out_of_scope 并说明原因。测试文件都放在 {test_dir} 里，测试命令：{test_cmd}
+    角色 ARCHITECT
+    文本 survey env
+    格式 test_plan
+    记录 tplan
+标记:s
+范围审查
+    任务 审查补测试的范围（不是写测试）。参考文本 tplan 是范围，survey 是现状摸底。逐项看：1 survey 里风险高的入口是不是都在某个测试项里，没测的有没有写进 out_of_scope 并说明理由；2 每个用例能不能自动验证、断言的是不是具体可见的结果；3 用例是不是只用正常输入（攻击输入不该出现在这里）；4 normalize 是否覆盖了 survey.volatile，又没有把整段页面忽略掉；5 flows 是否覆盖 survey 里的跨页面流程。不要提新功能，也不要让范围越审越大
+    角色 {reviewer 或 REVIEWER_GPT}
+    文本 tplan survey
+    格式 review
+    记录 sreview
+如果 sreview.decide == 需修改
+    范围修改
+        任务 按审查意见修改补测试的范围：参考文本 sreview 的 issues 逐条处理，交完整的新版本，changes 里逐条回应（已修改写改了什么，不修改写理由）。测试文件都放在 {test_dir} 里
+        角色 ARCHITECT
+        文本 tplan sreview survey
+        格式 test_plan
+        记录 tplan
+    跳转 s 最大 2 用完继续
+清空 issues_found
+遍历 item 于 tplan.items
+    清空 item_results
+    测试编写
+        任务 给已有站点写特征测试（现在只做这一个测试项）。参考文本 current_item 是这一项：覆盖的入口、接口层用例、浏览器用例、截图页面、测试文件、验收；entries 是这些入口在现状摸底里的记录；另有规整规则、测试写法约定和测试环境。站点在 work/{project}，只改 {test_dir} 里的文件，不改站点代码。先在本机副本上实际请求、实际点一遍，按看到的现在的行为写断言；只用正常输入。现有行为看着像缺陷的，测试照样按现在的行为断言，同时写进 open_issues。跑 {test_cmd}，全部通过（前面测试项的测试也要过）
+        角色 {tester 或 SITE_TESTER}
+        文本 current_item=item entries=survey.entries normalize=tplan.normalize conventions=tplan.conventions env
+        格式 implementation
+        记录 tw
+    存储 item_results tw
+    存储 issues_found item=item.name issues=tw.open_issues
+    标记:m
+    测试验收
+        任务 特征测试验收：已有站点的一个测试项。只看只跑，不改文件。checked 里只要有一项是不满足或未验证，decide 就必须是需修改。参考文本 current_item 是这一项的范围，results 是这一项的实现记录（含返工）。测试命令（以这个为准）：{test_cmd}。逐项核对：1 测试命令完整跑完、全部通过（前面测试项的测试也要过），只要出现过一次失败，哪怕重跑通过，也算不满足；2 current_item 的 http_cases、browser_cases、screenshots 每一条都有对应的测试，逐条写出测试名和断言；3 测试真打到本机副本，浏览器用例用的是真浏览器、按人的操作顺序、断言页面上看得到的结果；断言具体（只断言状态码或不为空的不算）；4 规整只换了会变的部分，截图阈值合理；5 只用了正常输入，没有攻击输入；6 只改了 {test_dir} 里的文件；7 current_item 的 acceptance 每一条。没覆盖的用例写进 deviations（范围里写的是什么、测试里是什么、哪个文件）
+        角色 {qa 或 SITE_QA}
+        文本 current_item=item results=item_results normalize=tplan.normalize conventions=tplan.conventions
+        格式 module_acceptance
+        记录 tcheck
+    如果 tcheck.decide == 需修改
+        测试返工
+            任务 {tcheck.task}。站点在 work/{project}，只改 {test_dir} 里的文件，不改站点代码。已有的测试不要为了通过而放宽断言、删除或跳过；只用正常输入。改完跑 {test_cmd}，全部通过
+            角色 {tester 或 SITE_TESTER}
+            文本 current_item=item entries=survey.entries normalize=tplan.normalize conventions=tplan.conventions env
+            格式 implementation
+            记录 tw
+        存储 item_results tw
+        存储 issues_found item=item.name issues=tw.open_issues
+        跳转 m 最大 3
+端到端场景
+    任务 端到端场景测试：所有测试项已经做完。把参考文本 flows 的每个场景写成浏览器测试，每个场景一个测试，开头注释写明是哪个场景；从第一步开始在本机副本上按 steps 一步一步操作（填表、点按钮、跟着跳转），每一步都断言页面上看得到的结果，最后断言 expect。只改 {test_dir} 里的文件，只用正常输入；有场景和现在的行为对不上，按现在的行为断言，把场景名和实际看到的写进 open_issues。跑 {test_cmd}，全部通过
+    角色 {tester 或 SITE_TESTER}
+    文本 flows=tplan.flows items=tplan.items[name,title,entries,files] normalize=tplan.normalize conventions=tplan.conventions env
+    格式 implementation
+    记录 etest
+标记:z
+稳定性检查
+    任务 稳定性检查：只跑不改。把整体测试命令 {test_cmd} 连跑 3 次（中间不改任何东西），每次的汇总行原文、通过数、失败数、失败的测试名写进 runs。任何一次有失败就判需修改，时过时不过的测试写进 flaky（测试名、每次的结果、猜测的原因），task 写成工程师能照做的修复要求
+    角色 {qa 或 SITE_QA}
+    格式 stability
+    记录 stab
+如果 stab.decide == 需修改
+    稳定修复
+        任务 {stab.task}。参考文本 stab 是稳定性检查的结果。站点在 work/{project}，只改 {test_dir} 里的文件。修法是补规整规则、挡掉外部资源、每个测试前重置数据、等页面真加载完，不是删掉测试、放宽断言或加重试掩盖。改完把 {test_cmd} 连跑 3 次都要全过
+        角色 {tester 或 SITE_TESTER}
+        文本 stab normalize=tplan.normalize conventions=tplan.conventions env
+        格式 implementation
+        记录 sfix
+    跳转 z 最大 2
+约定整理
+    任务 特征测试已经做完并稳定。按站点现在的行为写接口约定（按「整个项目的架构设计」的格式）：以后改这个站点的流程按它来改，工程师只看得到自己模块的约定，所以要写准。记的是现状，不是应该的样子。参考文本：survey 是现状摸底，tplan 是测试范围，env 是测试环境，issues_found 是写测试时发现的看着像缺陷的现有行为，etest 是端到端场景测试的记录。写法：第一个模块写测试框架（name 为 test_harness，files 是 {test_dir} 里的 serve.sh、run.sh 和公用文件）；其余模块按测试项分（一项一个模块，name 沿用测试项的 name），files 写站点的源文件和这一项的测试文件，provides 写入口（kind 用页面或 HTTP接口，signature 写方法、地址、参数，behavior 写现在的行为，errors 写现在的出错表现），tests 写测试文件和覆盖的用例；stack 写技术栈、编码、怎么起（{test_dir}/serve.sh）、测试命令 {test_cmd}；integration 按 flows 写；conventions 第一条写「特征测试记录的是现状：改了行为要改测试的，先在 need_architect 里写明，由架构师裁决」；risks 把 issues_found 和 etest 的 open_issues 逐条写进去（这是现状问题清单）。项目在 work/{project}
+    角色 ARCHITECT
+    文本 survey tplan env issues_found etest
+    格式 architecture
+    记录 arch
+标记:k
+约定核对
+    任务 约定核对：读 work/{project} 里的代码和 {test_dir} 里的测试，逐项核对参考文本里的接口约定 arch 和现状是否一致。只核对，不改任何文件。逐项看：1 每个模块的 files 都存在；2 provides 里每个入口在代码里存在，方法、地址、参数对得上，behavior 写的和测试断言的一致；3 survey 里每个入口要么在某个模块的 provides 里，要么在测试范围的 out_of_scope 里；4 tests 写的测试文件都在；5 stack 里写了测试命令 {test_cmd}；6 risks 包含了 issues_found 的每一条。对不上的每一处写进 issues（location 写模块名和入口名，problem 写约定写的是什么、现状是什么、哪个文件，suggestion 写约定该怎么改），有一处就判需修改
+    角色 {qa 或 SITE_QA}
+    文本 arch survey out_of_scope=tplan.out_of_scope issues_found
+    格式 review
+    记录 ccheck
+如果 ccheck.decide == 需修改
+    约定修正
+        任务 按约定核对的意见修正接口约定：参考文本里 ccheck 的 issues 逐条处理，以代码和测试的实际行为为准。交完整的新版本，changes 里逐条回应
+        角色 ARCHITECT
+        文本 arch ccheck survey issues_found
+        格式 architecture
+        记录 arch
+    跳转 k 最大 2

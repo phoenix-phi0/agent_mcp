@@ -17,6 +17,10 @@
 如果 {contract.architecture 或} 为空
     终止 失败 work/{project}/CONTRACT.json不存在：先用整项目流程或重构流程生成一份接口约定，再改这个项目
 结束
+# 约定里记了测试命令（测试流程写的）就用它
+如果 {contract.architecture.test_cmd 或} 不为空
+    设 test_cmd = {contract.architecture.test_cmd}
+结束
 设 base = {contract.architecture}
 设 contract_notes = {contract.contract_notes}
 编排执行 change_workflow.wf

@@ -1,0 +1,17 @@
+{
+  "type": "object",
+  "description": "Haiku 按一个方向试森林的结果。",
+  "additionalProperties": false,
+  "required": ["status", "direction", "tries", "best_file", "best_cov", "findings"],
+  "properties": {
+    "status": {"type": "string", "enum": ["成功", "失败"], "description": "至少有一次 try 跑出分数是成功；工具一直报错是失败"},
+    "direction": {"type": "string", "maxLength": 60, "description": "方向的 id 和短名，照抄任务"},
+    "tries": {"type": "array", "maxItems": 8, "description": "每次 try 的结果，编号和分数照抄工具输出",
+      "items": {"type": "object", "additionalProperties": false, "required": ["file", "mean_cov", "change"],
+        "properties": {"file": {"type": "string"}, "mean_cov": {"type": "number"},
+                       "change": {"type": "string", "maxLength": 300, "description": "相对最好森林改了什么"}}}},
+    "best_file": {"type": "string", "description": "这个方向分数最高的候选文件名；都没跑出来写空串"},
+    "best_cov": {"type": "number", "description": "best_file 的平均覆盖；没有写 0"},
+    "findings": {"type": "string", "maxLength": 800, "description": "这个方向有没有用、哪些变体有效、分层上哪几层涨了，给合并的人参考"}
+  }
+}

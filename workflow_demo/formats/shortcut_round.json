@@ -1,0 +1,23 @@
+{
+  "type": "object",
+  "description": "简便运算一轮的结果：评测了什么、每个专家的最好成绩、看到的规律、下一轮打算。",
+  "additionalProperties": false,
+  "required": ["status", "best", "evals", "findings", "tried", "next", "continue"],
+  "properties": {
+    "status": {"type": "string", "enum": ["成功", "失败"], "description": "能正常评测就是成功；工具跑不起来是失败"},
+    "best": {"type": "array", "maxItems": 8, "description": "这一轮结束时 sc_tool.py best 显示的各专家成绩，照抄",
+      "items": {"type": "object", "additionalProperties": false, "required": ["expert", "err", "saving", "full_share"],
+        "properties": {"expert": {"type": "string"}, "err": {"type": "number"}, "saving": {"type": "number", "description": "省下的计算比例，0～1"},
+                       "full_share": {"type": "number", "description": "走完整专家的样本占比，0～1"}}}},
+    "evals": {"type": "array", "maxItems": 30,
+      "items": {"type": "object", "additionalProperties": false, "required": ["id", "expert", "err", "saving", "change"],
+        "properties": {"id": {"type": "string", "description": "工具输出的评测编号，如 e012"}, "expert": {"type": "string"},
+                       "err": {"type": "number"}, "saving": {"type": "number"},
+                       "change": {"type": "string", "maxLength": 300, "description": "这次改了什么"}}}},
+    "findings": {"type": "array", "maxItems": 12, "items": {"type": "string", "maxLength": 400},
+      "description": "从数据里看到的规律（哪些输入输出几乎恒定、哪些要按上下文分、哪些简化不了），附数字"},
+    "tried": {"type": "array", "items": {"type": "string", "maxLength": 300}, "description": "试过但没用的方向"},
+    "next": {"type": "string", "maxLength": 800, "description": "下一轮打算；不继续就写为什么停"},
+    "continue": {"type": "string", "enum": ["是", "否"]}
+  }
+}

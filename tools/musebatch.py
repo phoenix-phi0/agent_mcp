@@ -20,7 +20,7 @@ post() 在 ~/.musebatch/jobs/<job_id>/ 建一个 job.json，状态 queued。本�
     mb.describe()                    # 概况
     mb.queued()                      # 排队等认领的（轮询用）
     mb.jobs() / mb.status(id)        # 最近的任务 / 一个任务的详情
-    mb.claim(id)                     # 认领：queued -> running（流程已经不等了：取消并报错）
+    mb.claim(id, worker_id=None)   # 认领：queued -> running（流程已经不等了：取消并报错；同一 worker_id 重复认领返回成功）
     mb.set_task(id, 0, output="…")   # 写回结果：当场校验，合格就交进流程
     mb.set_task(id, 0, error="…", status="failed")
     mb.finish(id) / mb.cancel(id) / mb.reclaim(id) / mb.reclaim_stuck()
@@ -226,15 +226,26 @@ def status(job_id, full=False):
 
 # ---- 认领 / 写回（Muse 用）----
 
-def claim(job_id):
+def claim(job_id, worker_id=None):
+    """认领：queued -> running（流程已经不等了：取消并报错）。
+    worker_id：本次认领的 worker 标识。同一标识重复认领同一任务时返回成功（幂等）：
+    第一次认领其实已经成功、只是回包丢了，重试不再抛“认领不了”。不同标识仍拒绝。
+    不给 worker_id 时保持老行为（claimed_by 记 "muse"，不幂等）。"""
     d = _load(job_id)
+    if d["status"] == "running" and worker_id and d.get("claimed_by") == worker_id:
+        # 幂等重认领：第一次已经成功了，claimed_at / started 保持第一次的时间
+        why = _still_waiting(d)
+        if why:
+            _cancel(d, "流程已经不等这一步了：" + why)
+            raise MuseBatchError(f"不用做了：{why}（已取消 {job_id}）")
+        return d
     if d["status"] != "queued":
         raise MuseBatchError(f"认领不了：{job_id} 现在是 {d['status']}，不是 queued")
     why = _still_waiting(d)
     if why:
         _cancel(d, "流程已经不等这一步了：" + why)
         raise MuseBatchError(f"不用做了：{why}（已取消 {job_id}）")
-    d.update(status="running", started=_now(), claimed_by="muse", claimed_at=_now())
+    d.update(status="running", started=_now(), claimed_by=worker_id or "muse", claimed_at=_now())
     for t in d["tasks"]:
         if t["status"] == "pending":
             t["status"] = "running"
@@ -310,7 +321,7 @@ def reclaim(job_id):
     return {"job_id": job_id, "status": "queued"}
 
 
-def reclaim_stuck(older_than_secs=1800):
+def reclaim_stuck(older_than_secs=900):
     """认领超过 older_than_secs 还没写回的退回 queued（同 mbatch.reclaim_stuck）；流程已经不等的直接取消。"""
     now = datetime.now()
     out = []
@@ -338,8 +349,11 @@ def main(argv=None):
     sub.add_parser("queued")
     j = sub.add_parser("jobs")
     j.add_argument("limit", nargs="?", type=int, default=10)
-    for name in ("status", "claim", "cancel", "finish", "reclaim"):
+    for name in ("status", "cancel", "finish", "reclaim"):
         sub.add_parser(name).add_argument("job_id")
+    c = sub.add_parser("claim")
+    c.add_argument("job_id")
+    c.add_argument("--worker-id", default=None, help="本次认领的 worker 标识；同一标识重复认领返回成功（幂等）")
     s = sub.add_parser("set_task")
     s.add_argument("job_id")
     s.add_argument("index", nargs="?", type=int, default=0)
@@ -363,6 +377,8 @@ def main(argv=None):
                 out = set_task(a.job_id, a.index, output=text)
         elif a.cmd == "reclaim_stuck":
             out = reclaim_stuck()
+        elif a.cmd == "claim":
+            out = claim(a.job_id, worker_id=a.worker_id)
         else:
             out = globals()[a.cmd](a.job_id)
     except (MuseBatchError, OSError) as e:

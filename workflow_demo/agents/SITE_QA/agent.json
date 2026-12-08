@@ -1,0 +1,33 @@
+{
+  "model": "cli:claude/sonnet",
+  "cost": 4,
+  "effort": "medium",
+  "description": "老站补测试的 QA（sonnet）。核对测试环境能起能停、特征测试真打到本机副本和真浏览器、断言具体、只动了 tests_char/；连跑整体测试查稳定性；核对接口约定和代码。只看只跑，不改文件。",
+  "packages": [],
+  "skills": [
+    "skills/char_acceptance.md"
+  ],
+  "agentic": {
+    "cwd": "work/{project}",
+    "allowed_tools": [
+      "Read",
+      "Glob",
+      "Grep",
+      "Bash(ls:*)",
+      "Bash(file:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(./tests_char/run.sh:*)",
+      "Bash(./tests_char/serve.sh:*)",
+      "Bash(curl -s http://127.0.0.1:*)",
+      "Bash(curl -s http://localhost:*)"
+    ],
+    "timeout": 2400,
+    "max_turns": 80,
+    "venv": true,
+    "mcp_tools": [
+      "probe"
+    ]
+  },
+  "category": "验收"
+}

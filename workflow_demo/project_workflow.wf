@@ -31,7 +31,7 @@
         角色 ARCHITECT
         格式 architecture
         记录 arch
-    跳转 a 最大 2
+    跳转 a 最大 2 用完继续
 遍历 module 于 arch.modules
     清空 module_results
     模块任务分配

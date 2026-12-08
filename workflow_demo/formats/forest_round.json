@@ -1,0 +1,23 @@
+{
+  "type": "object",
+  "description": "决策森林一轮的结果：这一轮评测了什么、派了哪些探针、最好分数、下一轮打算。",
+  "additionalProperties": false,
+  "required": ["status", "best_val_cov", "evals", "probes", "tried", "kept", "next", "continue"],
+  "properties": {
+    "status": {"type": "string", "enum": ["成功", "失败"], "description": "这一轮能正常评测就是成功；工具跑不起来、拿不到分数是失败"},
+    "best_val_cov": {"type": "number", "minimum": 0, "maximum": 1, "description": "这一轮结束时 forest_tool.py best 显示的平均覆盖（验证集），照抄工具输出"},
+    "evals": {"type": "array", "maxItems": 30, "description": "这一轮做过的每次评测",
+      "items": {"type": "object", "additionalProperties": false, "required": ["id", "mean_cov", "change"],
+        "properties": {"id": {"type": "string", "description": "工具输出里的评测编号，如 e012"},
+                       "mean_cov": {"type": "number"},
+                       "change": {"type": "string", "maxLength": 300, "description": "这次相对最好森林改了什么"}}}},
+    "probes": {"type": "array", "maxItems": 10, "description": "这一轮派的探针（Haiku）",
+      "items": {"type": "object", "additionalProperties": false, "required": ["task", "used"],
+        "properties": {"task": {"type": "string", "maxLength": 300, "description": "派给它的活（一句话）"},
+                       "used": {"type": "string", "maxLength": 300, "description": "它的结论用上了什么、没用上什么"}}}},
+    "tried": {"type": "array", "items": {"type": "string", "maxLength": 300}, "description": "这一轮试过但没提升的方向"},
+    "kept": {"type": "array", "items": {"type": "string", "maxLength": 300}, "description": "这一轮被保留（成为新的最好）的改动"},
+    "next": {"type": "string", "maxLength": 800, "description": "下一轮打算试什么；不继续就写为什么停"},
+    "continue": {"type": "string", "enum": ["是", "否"], "description": "还有值得试的方向就是「是」；连续几次都没提升、判断到顶了就是「否」"}
+  }
+}

@@ -1,0 +1,6 @@
+# 测试 muse_flow：一步，角色 MUSE
+验证
+    任务 验证 muse_flow 的轮询：这一步只用来验证 MUSE 卡能停下、能取请求、能交结果
+    角色 MUSE
+    格式 speech
+    记录 s
