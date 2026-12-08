@@ -16,7 +16,7 @@ class CommandTests(unittest.TestCase):
     def test_list_as_permissions(self):
         names = {c['name'] for c in cmd.list_as('small_model')}
         self.assertTrue({'run_test', 'job', 'echo'} <= names)
-        self.assertTrue({'restart_check', 'git_commit'}.isdisjoint(names))
+        self.assertTrue({'restart_check', 'git_commit', 'script_run'}.isdisjoint(names))
         self.assertEqual(cmd.list_as('nobody'), [])
         self.assertEqual(cmd.list(), cmd.list_as('tool_call'))
 
@@ -249,7 +249,9 @@ class CommandTests(unittest.TestCase):
             'exp_compare': {'run': 'demo-0001'}, 'exp_start': {'exp': 'demo'},
             'exp_cancel': {'run': 'demo-0001'},
             'exp_register': {'exp': 'demo', 'path': 'data/tmp/demo.py', 'result': 'data/tmp/result.json'},
+            'script_run': {'path': 'data/tmp/x/demo.py', 'args': ['--n', '2']},
             'count_lines': {},
+            'json_query': {'path': 'data/tmp/x/demo.json', 'expr': '[*].a', 'fields': ['b']},
             'build_task_prompt': {'root': '/workspace/agent_mcp', 'files': '["tools/*.py"]', 'change_text': '改 login'},
             # 编排的机械命令（scripts/cmd/wf_tools.py，详测在 test_wf_tools.py）
             'check_evidence': {'dir': '/workspace/agent_mcp', 'record': '{"依据": []}'},
@@ -262,6 +264,11 @@ class CommandTests(unittest.TestCase):
             'wt_add': {'path': '/workspace/agent_mcp/data/tmp/x_wt'},
             'dir_test': {'dir': '/workspace/agent_mcp/data/tmp/x_wt', 'path': 'tests/tools/test_cmd.py'},
             'staged_test': {'path': 'tests/tools/test_cmd.py', 'from': 'head'},
+            # 前端检查（scripts/cmd/fe_tools.py，详测在 test_fe_tools.py）
+            'fe_serve': {'dir': '/workspace/agent_mcp/data/tmp/x_fe', 'action': 'start', 'site': '{"base_url": "http://127.0.0.1:8000/"}'},
+            'fe_scan': {'dir': '/workspace/agent_mcp/data/tmp/x_fe', 'site': '{"pages": []}', 'page': '首页'},
+            'fe_interact': {'dir': '/workspace/agent_mcp/data/tmp/x_fe', 'site': '{"pages": []}', 'script': 'save'},
+            'fe_verify': {'dir': '/workspace/agent_mcp/data/tmp/x_fe', 'record': '{"findings": []}'},
         }
         self.assertEqual(set(args) | {'job'}, {c['name'] for c in table['commands']})
         for command in table['commands']:
@@ -604,7 +611,7 @@ class OutputTests(unittest.TestCase):
 
 
 class ScriptCountJsonTests(unittest.TestCase):
-    """count_lines，用真实指令表在 data/tmp 下的临时目录里跑。"""
+    """script_run / count_lines / json_query，用真实指令表在 data/tmp 下的临时目录里跑。"""
 
     def setUp(self):
         self.old = {key: os.environ.get(key) for key in ('CMD_TABLE', 'CMD_HOME')}
@@ -637,6 +644,45 @@ class ScriptCountJsonTests(unittest.TestCase):
         self.assertEqual(result['status'], 'rejected', result)
         return result['reason']
 
+    def test_script_run(self):
+        script = self.rel + '/show_args.py'
+        out = self.ok('script_run', {'path': script, 'args': ['--n', '2', 'k=v'], 'cwd': str(self.tmp / 'sub')})
+        self.assertIn('cwd=' + str(self.tmp / 'sub'), out)
+        self.assertIn('args=--n 2 k=v', out)
+        self.assertIn('exe=' + str(cmd.ROOT / '.venv/bin/python'), out)
+        self.assertRegex(out, r'^LOG=.*script_run-.*\.log')
+        self.assertIn('EXIT=0', out)
+        out = self.ok('script_run', {'path': script, 'python': 'python3'})
+        self.assertIn('cwd=' + str(cmd.ROOT), out)
+        self.assertNotIn('.venv', out.split('exe=')[1].splitlines()[0])
+        failed = self.call('script_run', {'path': script, 'args': ['--fail']})
+        self.assertEqual((failed['status'], failed['exit_code']), ('failed', 3), failed)
+        self.assertIn('EXIT=3', failed['output'])
+        # 路径只能是 data/tmp 下的 .py；解释器只能选白名单；cwd 只能在 /workspace 下；参数不能带 shell 字符
+        self.rejected('script_run', {'path': 'tests/tools/test_cmd.py'})
+        self.rejected('script_run', {'path': self.rel + '/../../tools/cmd.py'})
+        self.rejected('script_run', {'path': script, 'python': '/bin/sh'})
+        self.rejected('script_run', {'path': script, 'cwd': '/tmp'})
+        self.rejected('script_run', {'path': script, 'args': ['a;rm -rf x']})
+        self.rejected('script_run', {'path': script, 'args': ['$(id)']})
+        self.assertIn('not permitted', self.rejected('script_run', {'path': script}, caller='small_model'))
+        not_dir = self.call('script_run', {'path': script, 'cwd': str(self.tmp / 'show_args.py')})
+        self.assertEqual(not_dir['status'], 'failed', not_dir)
+        self.assertIn('cwd 不是目录', not_dir['output'])
+
+    def test_script_run_as_job(self):
+        started = self.call('job', {'action': 'start', 'command': 'script_run',
+                                    'args': {'path': self.rel + '/show_args.py', 'args': ['job']}})
+        self.assertEqual(started['status'], 'running', started)
+        jid = started['job']
+        for _ in range(150):
+            result = self.call('job', {'action': 'result', 'job': jid})
+            if result['status'] != 'running':
+                break
+            time.sleep(0.1)
+        self.assertEqual(result['status'], 'ok', result)
+        self.assertIn('args=job', result['output'])
+
     def test_count_lines(self):
         (self.tmp / 'sub' / 'a.py').write_text('1\n2\n3\n')
         (self.tmp / 'sub' / 'b.py').write_text('x\ny')          # 末行没有换行也算一行
@@ -658,6 +704,40 @@ class ScriptCountJsonTests(unittest.TestCase):
         self.rejected('count_lines', {'path': '/etc'})
         self.rejected('count_lines', {'path': str(self.tmp), 'name': '*;ls'})
 
+    def test_json_query(self):
+        data = [{'id': 'p1', 'status': 'grown', 'rounds': [{'ok': False}, {'ok': True}], 'note': 'x' * 50},
+                {'id': 'p2', 'status': 'failed', 'rounds': [{'ok': False}], '结果': '中文键'}]
+        (self.tmp / 'r.json').write_text(json.dumps({'arm': 'base', 'results': data}, ensure_ascii=False))
+        (self.tmp / 'r.jsonl').write_text('\n'.join(json.dumps(x) for x in data) + '\n\n')
+        path = self.rel + '/r.json'
+        self.assertEqual(self.ok('json_query', {'path': path, 'expr': 'arm'}), 'base\n')
+        self.assertEqual(self.ok('json_query', {'path': path, 'expr': 'results[-1].rounds[0].ok'}), 'false\n')
+        self.assertEqual(self.ok('json_query', {'path': path, 'expr': 'results', 'mode': 'len'}), '2\n')
+        out = self.ok('json_query', {'path': path, 'expr': 'results[*]', 'fields': ['id', 'status', 'rounds[-1].ok', '结果']})
+        self.assertEqual(out.splitlines(), ['共 2 项', '项\tid\tstatus\trounds[-1].ok\t结果',
+                                            '[0]\tp1\tgrown\ttrue\t-', '[1]\tp2\tfailed\tfalse\t中文键'])
+        out = self.ok('json_query', {'path': path, 'expr': 'results[*].rounds[*].ok'})
+        self.assertEqual(out.splitlines()[0], '共 3 项')
+        out = self.ok('json_query', {'path': path, 'expr': 'results[*].结果'})
+        self.assertIn('另有 1 项缺这个路径', out)
+        self.assertIn('[1]\t中文键', out)
+        out = self.ok('json_query', {'path': path, 'expr': 'results[0]', 'mode': 'keys'})
+        self.assertIn('rounds: 列表 2 项', out)
+        out = self.ok('json_query', {'path': path, 'expr': 'results[0].note', 'width': 10})
+        self.assertEqual(out, 'x' * 10 + '…(共50字)\n')
+        out = self.ok('json_query', {'path': self.rel + '/r.jsonl', 'expr': '[*].id'})
+        self.assertEqual(out.splitlines(), ['共 2 项', '[0]\tp1', '[1]\tp2'])
+        self.assertEqual(len(self.ok('json_query', {'path': path, 'expr': 'results[*].id', 'limit': 2}).splitlines()), 2)
+        missing = self.call('json_query', {'path': path, 'expr': 'results[0].nope'})
+        self.assertEqual(missing['status'], 'failed', missing)
+        self.assertIn('没有键 nope', missing['output'])
+        self.assertIn('status', missing['output'])
+        bad = self.call('json_query', {'path': path, 'expr': 'results..id'})
+        self.assertIn('路径写法不对', bad['output'])
+        self.rejected('json_query', {'path': self.rel + '/show_args.py'})
+        self.rejected('json_query', {'path': path, 'expr': 'a;b'})
+        (self.tmp / 'config.json').write_text('{"key": "secret-value-123456"}')
+        self.rejected('json_query', {'path': self.rel + '/config.json'})
     def test_build_task_prompt(self):
         (self.tmp / 'tools').mkdir()
         (self.tmp / 'tools' / 'a.py').write_text(

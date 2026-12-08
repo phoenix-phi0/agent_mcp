@@ -1,0 +1,18 @@
+{
+  "model": "cli:codex/gpt-6.2-sol",
+  "cost": 2,
+  "effort": "medium",
+  "category": "验收",
+  "description": "前端问题汇总（Codex sol，项目只读，和看图、交互的 sonnet 不是同一个模型）。合并机器巡检、看图、交互的发现：去重、核实、定严重程度，每条带依据和把握，误报写进 dropped；有问题时写成交给改项目流程的需求。格式 fe_findings。",
+  "packages": [],
+  "skills": [
+    "skills/fe_findings.md"
+  ],
+  "agentic": {
+    "cwd": "work/{project}",
+    "sandbox": "project-read-only",
+    "timeout": 1800,
+    "max_turns": 60,
+    "venv": false
+  }
+}

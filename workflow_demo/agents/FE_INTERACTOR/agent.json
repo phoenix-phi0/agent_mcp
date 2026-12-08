@@ -1,0 +1,30 @@
+{
+  "model": "cli:claude/sonnet",
+  "cost": 3,
+  "effort": "medium",
+  "category": "测试",
+  "description": "前端交互检查（sonnet）。给页面写 Playwright 交互脚本（fe_check/interact/*.py），按人的操作点一遍：按钮有没有反馈、表单填错有没有提示、加载/空/出错状态、刷新和后退。用 fe_tools.py interact 跑，只改 fe_check/；格式 fe_interact。",
+  "packages": [],
+  "skills": [
+    "skills/fe_interact.md"
+  ],
+  "agentic": {
+    "cwd": "work/{project}",
+    "allowed_tools": [
+      "Read",
+      "Write",
+      "Edit",
+      "Glob",
+      "Grep",
+      "Bash(ls:*)",
+      "Bash(mkdir:*)",
+      "Bash(/opt/kg_pw_venv/bin/python /workspace/agent_mcp/scripts/cmd/fe_tools.py interact:*)",
+      "Bash(/opt/kg_pw_venv/bin/python /workspace/agent_mcp/scripts/cmd/fe_tools.py serve:*)",
+      "Bash(curl -s http://127.0.0.1:*)",
+      "Bash(curl -s http://localhost:*)"
+    ],
+    "timeout": 2400,
+    "max_turns": 90,
+    "venv": false
+  }
+}

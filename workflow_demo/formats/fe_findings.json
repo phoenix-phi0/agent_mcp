@@ -1,0 +1,230 @@
+{
+ "type": "object",
+ "additionalProperties": false,
+ "description": "前端问题清单：合并机器巡检、看图、交互的发现，去重、核实、定严重程度。有问题时 task 写成交给改项目流程的需求",
+ "required": [
+  "decide",
+  "summary",
+  "把握",
+  "findings",
+  "dropped"
+ ],
+ "properties": {
+  "decide": {
+   "enum": [
+    "有问题",
+    "没问题"
+   ]
+  },
+  "summary": {
+   "type": "string",
+   "minLength": 1
+  },
+  "把握": {
+   "enum": [
+    "高",
+    "中",
+    "低"
+   ],
+   "description": "整份清单的把握：有一条把握低，这里就不能是高"
+  },
+  "findings": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "id",
+     "title",
+     "page",
+     "kind",
+     "severity",
+     "what",
+     "expect",
+     "依据",
+     "把握"
+    ],
+    "properties": {
+     "id": {
+      "type": "string",
+      "pattern": "^F[0-9]+$",
+      "description": "F1、F2…"
+     },
+     "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "description": "一句话：哪里有什么问题"
+     },
+     "page": {
+      "type": "string",
+      "minLength": 1
+     },
+     "viewport": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "在哪个宽度看到的；和宽度无关写 0"
+     },
+     "kind": {
+      "enum": [
+       "运行错误",
+       "布局",
+       "交互",
+       "可访问性",
+       "文字"
+      ]
+     },
+     "severity": {
+      "enum": [
+       "高",
+       "中",
+       "低"
+      ],
+      "description": "高：功能用不了、数据会错、页面打不开；中：能用但明显别扭（看不全、没反馈、要猜）；低：小瑕疵"
+     },
+     "what": {
+      "type": "string",
+      "minLength": 1,
+      "description": "看到了什么（现在的样子），具体到元素、文字、步骤"
+     },
+     "expect": {
+      "type": "string",
+      "minLength": 1,
+      "description": "应该是什么样（改完怎么算好了）"
+     },
+     "依据": {
+      "type": "array",
+      "minItems": 1,
+      "description": "每条写出处和原文。出处只能是：scan#编号（巡检结果 fe_check/scan.json 里的那一条）、interact:脚本名（交互结果里的检查说明或报错）、截图路径（fe_check/shots/…png）、文件:行（代码那一行）。原文要能在出处原样找到",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "出处",
+        "原文"
+       ],
+       "properties": {
+        "出处": {
+         "type": "string",
+         "minLength": 1
+        },
+        "原文": {
+         "type": "string",
+         "minLength": 1
+        }
+       }
+      }
+     },
+     "把握": {
+      "enum": [
+       "高",
+       "中",
+       "低"
+      ]
+     }
+    }
+   }
+  },
+  "dropped": {
+   "type": "array",
+   "description": "前面报了但不算问题的（误报、重复、超出范围），每条说明为什么",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "from",
+     "why"
+    ],
+    "properties": {
+     "from": {
+      "type": "string",
+      "minLength": 1
+     },
+     "why": {
+      "type": "string",
+      "minLength": 1
+     }
+    }
+   }
+  },
+  "task": {
+   "type": "string",
+   "minLength": 1,
+   "description": "有问题时必填：交给改项目流程的需求，按严重程度排，每条写页面、现在怎样、应该怎样、怎么验证（引用 F 编号）"
+  }
+ },
+ "allOf": [
+  {
+   "if": {
+    "properties": {
+     "decide": {
+      "const": "有问题"
+     }
+    },
+    "required": [
+     "decide"
+    ]
+   },
+   "then": {
+    "required": [
+     "task"
+    ],
+    "properties": {
+     "findings": {
+      "minItems": 1
+     }
+    }
+   }
+  },
+  {
+   "if": {
+    "properties": {
+     "decide": {
+      "const": "没问题"
+     }
+    },
+    "required": [
+     "decide"
+    ]
+   },
+   "then": {
+    "properties": {
+     "findings": {
+      "maxItems": 0
+     }
+    }
+   }
+  },
+  {
+   "if": {
+    "properties": {
+     "findings": {
+      "contains": {
+       "properties": {
+        "把握": {
+         "const": "低"
+        }
+       },
+       "required": [
+        "把握"
+       ]
+      }
+     }
+    },
+    "required": [
+     "findings"
+    ]
+   },
+   "then": {
+    "properties": {
+     "把握": {
+      "enum": [
+       "中",
+       "低"
+      ]
+     }
+    }
+   }
+  }
+ ]
+}

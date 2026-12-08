@@ -1,0 +1,31 @@
+{
+  "model": "cli:claude/sonnet",
+  "cost": 3,
+  "effort": "medium",
+  "category": "分析",
+  "description": "前端检查的摸底（sonnet）。读代码列出要检查的页面、登录方式，写 fe_check/serve.sh（prepare 准备假数据和测试账号、start 起本机副本、stop 停干净），亲手起一次确认能打开。只改 fe_check/，不改站点代码；格式 fe_survey。",
+  "packages": [],
+  "skills": [
+    "skills/fe_survey.md"
+  ],
+  "agentic": {
+    "cwd": "work/{project}",
+    "allowed_tools": [
+      "Read",
+      "Write",
+      "Edit",
+      "Glob",
+      "Grep",
+      "Bash(ls:*)",
+      "Bash(mkdir:*)",
+      "Bash(chmod:*)",
+      "Bash(./fe_check/serve.sh:*)",
+      "Bash(curl -s http://127.0.0.1:*)",
+      "Bash(curl -s http://localhost:*)",
+      "Bash(/opt/kg_pw_venv/bin/python /workspace/agent_mcp/scripts/cmd/fe_tools.py serve:*)"
+    ],
+    "timeout": 2400,
+    "max_turns": 90,
+    "venv": true
+  }
+}

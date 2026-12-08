@@ -1,0 +1,177 @@
+{
+ "type": "object",
+ "additionalProperties": false,
+ "description": "交互检查：给页面写 Playwright 交互脚本（fe_check/interact/*.py），按人的操作走一遍，看反馈和状态对不对",
+ "required": [
+  "status",
+  "summary",
+  "scripts",
+  "verification",
+  "findings",
+  "open_issues"
+ ],
+ "properties": {
+  "status": {
+   "enum": [
+    "完成",
+    "部分完成",
+    "无法完成"
+   ]
+  },
+  "summary": {
+   "type": "string",
+   "minLength": 1
+  },
+  "scripts": {
+   "type": "array",
+   "minItems": 1,
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "name",
+     "page",
+     "covers"
+    ],
+    "properties": {
+     "name": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_\\-]+$",
+      "description": "脚本文件名（不带 .py），在 fe_check/interact/ 下"
+     },
+     "page": {
+      "type": "string",
+      "minLength": 1
+     },
+     "covers": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "minItems": 1,
+      "description": "这个脚本检查了哪些交互"
+     }
+    }
+   }
+  },
+  "verification": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "executed",
+    "method",
+    "result"
+   ],
+   "properties": {
+    "executed": {
+     "type": "boolean"
+    },
+    "method": {
+     "type": "string",
+     "minLength": 1
+    },
+    "result": {
+     "type": "string",
+     "minLength": 1
+    }
+   }
+  },
+  "findings": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "title",
+     "page",
+     "kind",
+     "severity",
+     "what",
+     "expect",
+     "依据",
+     "把握"
+    ],
+    "properties": {
+     "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "description": "一句话：哪里有什么问题"
+     },
+     "page": {
+      "type": "string",
+      "minLength": 1
+     },
+     "viewport": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "在哪个宽度看到的；和宽度无关写 0"
+     },
+     "kind": {
+      "enum": [
+       "运行错误",
+       "布局",
+       "交互",
+       "可访问性",
+       "文字"
+      ]
+     },
+     "severity": {
+      "enum": [
+       "高",
+       "中",
+       "低"
+      ],
+      "description": "高：功能用不了、数据会错、页面打不开；中：能用但明显别扭（看不全、没反馈、要猜）；低：小瑕疵"
+     },
+     "what": {
+      "type": "string",
+      "minLength": 1,
+      "description": "看到了什么（现在的样子），具体到元素、文字、步骤"
+     },
+     "expect": {
+      "type": "string",
+      "minLength": 1,
+      "description": "应该是什么样（改完怎么算好了）"
+     },
+     "依据": {
+      "type": "array",
+      "minItems": 1,
+      "description": "每条写出处和原文。出处只能是：scan#编号（巡检结果 fe_check/scan.json 里的那一条）、interact:脚本名（交互结果里的检查说明或报错）、截图路径（fe_check/shots/…png）、文件:行（代码那一行）。原文要能在出处原样找到",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "出处",
+        "原文"
+       ],
+       "properties": {
+        "出处": {
+         "type": "string",
+         "minLength": 1
+        },
+        "原文": {
+         "type": "string",
+         "minLength": 1
+        }
+       }
+      }
+     },
+     "把握": {
+      "enum": [
+       "高",
+       "中",
+       "低"
+      ]
+     }
+    }
+   }
+  },
+  "open_issues": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  }
+ }
+}

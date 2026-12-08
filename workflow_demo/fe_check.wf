@@ -1,0 +1,87 @@
+# 前端检查：找一个已有网站前端现在的问题，出一份带证据的问题清单，人确认后交给改项目流程去修。
+# 和测试流程不同：测试流程把现在的行为记成测试（不管对不对），这里判断现在对不对。只用正常输入，安全检查不在这里。
+# （给了 repo 就先开 git 工作树）→ 摸底（页面清单、登录、写 fe_check/serve.sh：prepare 准备假数据、start 起、stop 停）
+# → 起服务 → 每一页：机器巡检（控制台报错、请求失败、三种宽度截图、横向滚动、截字、超出边界、残留文字、死链、可访问性）→ 看图检查
+# → 交互检查（写 Playwright 脚本点一遍）→ 每个脚本复跑一次留证据 → 停服务
+# → 汇总成问题清单（「确认 之后」：停下等人看，打回就重写）→ 抽查依据（对不上就重判，也停下等人看）→ 整份把握低再交给人判
+# 机械步骤（起停、巡检、复跑、抽查）都是指令节点，由机器人跑命令表里的 fe_* 命令，不调模型。
+# 摸底没做成、服务起不来，都停在 HUMAN 节点交给人，后面的不做。
+# 入口脚本要设：content project dir viewports wt repo（wt 是 开 就先从 repo 开工作树到 dir；关 就是 dir 下已经有站点）
+# 可选：surveyor（默认 FE_SURVEYOR）、inspector（默认 FE_INSPECTOR）、interactor（默认 FE_INTERACTOR）、qa（默认 FE_QA）
+如果 {wt} == 开
+    开工作树
+        指令 wt_add repo={repo} path={dir}
+        记录 w
+页面摸底
+    任务 前端检查的摸底：站点在当前目录（{dir}）。站点说明：{content}。读代码列出要检查的页面（每页 name、path、role、ready、purpose，最多 30 页，其余写进 skip），写清登录表单和每个角色的测试账号；写 fe_check/serve.sh：prepare 建库、灌假数据、建测试账号（不碰真实数据），start 只起服务、放后台、要快，stop 停干净；亲手跑 prepare、start，curl 首页，再 stop。只改 fe_check/ 里的文件。起不来把原因写进 blockers，status 写无法完成
+    角色 {surveyor 或 FE_SURVEYOR}
+    格式 fe_survey
+    记录 sv
+如果 sv.status != 完成
+    摸底卡住
+        任务 前端检查的摸底没做成（参考文本 sv 的 blockers 写了原因），后面的检查没法做。处理好以后交一份完整的摸底结果（fe_check/serve.sh 也要能用），流程接着往下走
+        角色 HUMAN
+        文本 sv
+        格式 fe_survey
+        记录 sv
+起服务
+    指令 fe_serve dir={dir} action=start site={sv}
+    记录 up
+如果 up.状态 != 成功
+    起不来
+        任务 fe_check/serve.sh start 以后本机副本打不开（参考文本 up 是输出），后面的检查没有做。修好 serve.sh 再重跑这个流程
+        角色 HUMAN
+        文本 sv up=up.结果
+        格式 human_confirm
+        记录 stop
+如果 up.状态 == 成功
+    清空 rv
+    遍历 pg 于 sv.pages
+        巡检
+            指令 fe_scan dir={dir} site={sv} viewports={viewports} page={pg.name}
+            记录 sc
+        看图
+            任务 看图检查这一页（参考文本 page）：用 Read 逐张打开参考文本 scan 的 shots 里的截图（不同宽度），找机器量不出来的问题（重叠、错位、看不全、白屏、乱码、状态不明）；scan 的 problems 是机器报的，其中的布局问题逐条在图上确认，是真的写进 findings（依据引用 scan#编号和截图），不是的写进 dismissed。截图打不开或 scan 报页面没打开，就在 summary 里说明
+            角色 {inspector 或 FE_INSPECTOR}
+            文本 page=pg scan=sc.data
+            格式 fe_review
+            记录 rv1
+        存储 rv rv1
+    交互检查
+        任务 交互检查：参考文本 sv 是摸底结果（页面、登录、测试账号、base_url）。给主要页面写 Playwright 交互脚本放在 fe_check/interact/（每个脚本 def run(page, ctx)），按人的操作点一遍：按钮有没有反馈、表单漏填或填错格式有没有看得懂的提示、加载/空/出错状态有没有交代、刷新和后退以后对不对。用 fe_tools.py interact 跑（服务已经起着，直接用），脚本写错就改脚本，页面的问题让检查失败。只用正常输入，不发攻击输入；只改 fe_check/ 里的文件。scripts 列出每个脚本名
+        角色 {interactor 或 FE_INTERACTOR}
+        文本 sv
+        格式 fe_interact
+        记录 ia
+    遍历 sc_name 于 ia.scripts
+        复跑交互
+            指令 fe_interact dir={dir} site={sv} script={sc_name.name}
+            记录 ir
+    停服务
+        指令 fe_serve dir={dir} action=stop
+        记录 down
+    汇总
+        任务 汇总前端问题清单：读 fe_check/scan.json（机器巡检全量）和 fe_check/interact.json（交互复跑结果），参考文本 reviews 是每页的看图结果，interact 是交互检查记录，sv 是摸底结果。去重、核实、定严重程度和把握，编号 F1、F2…，每条依据只用 scan#编号、interact:脚本名、截图路径、文件:行，原文要能在出处原样找到；前面报了但不算问题的写进 dropped。有问题时 task 写成交给改项目流程的需求（按严重程度排，每条写页面、现在怎样、应该怎样、怎么验证，引用 F 编号）。只看不改
+        角色 {qa 或 FE_QA}
+        文本 sv reviews=rv interact=ia
+        格式 fe_findings
+        确认 之后
+        记录 fd
+    抽查依据
+        指令 fe_verify dir={dir} record={fd}
+        记录 ev
+    如果 ev.状态 != 成功
+        依据重判
+            任务 问题清单里有依据对不上（参考文本 evidence 的 bad 列出了哪几条、为什么），按同样的要求重写清单：对不上的那几条重新找出处，找不到可靠依据的就移到 dropped。读 fe_check/scan.json 和 fe_check/interact.json；参考文本 previous 是上一版清单，reviews、interact、sv 同上。只看不改
+            角色 {qa 或 FE_QA}
+            文本 sv reviews=rv interact=ia previous=fd evidence=ev.data
+            格式 fe_findings
+            确认 之后
+            记录 fd
+    如果 fd.把握 == 低
+        人判清单
+            任务 问题清单整份把握低，请人判一次：参考文本 previous 是最后一版清单，删掉不算问题的、改正严重程度，交最终清单（有问题时写好 task）。截图在 {dir}/fe_check/shots/
+            角色 HUMAN
+            文本 sv previous=fd
+            格式 fe_findings
+            记录 fd

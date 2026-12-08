@@ -1,0 +1,23 @@
+{
+  "model": "cli:claude/sonnet",
+  "cost": 3,
+  "effort": "medium",
+  "category": "测试",
+  "description": "前端看图检查（sonnet，能看图，只读）。逐张打开一页在各个宽度下的截图，找机器量不出来的问题：重叠、错位、看不全、空白、乱码、状态不明；机器报的布局问题逐条确认真假。格式 fe_review。",
+  "packages": [],
+  "skills": [
+    "skills/fe_review.md"
+  ],
+  "agentic": {
+    "cwd": "work/{project}",
+    "allowed_tools": [
+      "Read",
+      "Glob",
+      "Grep",
+      "Bash(ls:*)"
+    ],
+    "timeout": 1800,
+    "max_turns": 60,
+    "venv": false
+  }
+}

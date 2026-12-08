@@ -23,7 +23,11 @@
         "wt_add",
         "dir_test",
         "staged_test",
-        "build_task_prompt"
+        "build_task_prompt",
+        "fe_scan",
+        "fe_interact",
+        "fe_verify",
+        "fe_serve"
       ]
     },
     "small_model": {
@@ -1298,6 +1302,61 @@
       "timeout": 60
     },
     {
+      "name": "script_run",
+      "level": "service",
+      "doc": "运行 data/tmp 下的 Python 脚本：python 选解释器，cwd 是工作目录（/workspace 下）；超过 170 秒的用 job 启动",
+      "params": {
+        "path": {
+          "type": "path",
+          "required": true,
+          "glob": "data/tmp/**/*.py"
+        },
+        "args": {
+          "type": "text_list",
+          "default": [],
+          "max_items": 16,
+          "pattern": "[A-Za-z0-9_.:=/@+,%-]{1,200}"
+        },
+        "python": {
+          "type": "enum",
+          "values": [
+            "agent_mcp",
+            "reason_jinja_codegen",
+            "python3"
+          ],
+          "default": "agent_mcp"
+        },
+        "cwd": {
+          "type": "path",
+          "roots": [
+            "/workspace"
+          ],
+          "glob": "*",
+          "deny": [
+            "*/.git/*",
+            "*/.config/*",
+            "*/.codex/*",
+            "*/.claude/*"
+          ],
+          "default": "/workspace/agent_mcp"
+        },
+        "limit": {
+          "type": "int",
+          "min": 1,
+          "max": 300,
+          "default": 40
+        }
+      },
+      "cwd": "/workspace/agent_mcp",
+      "steps": [
+        "case {python} in agent_mcp) py=/workspace/agent_mcp/.venv/bin/python;; reason_jinja_codegen) py=/workspace/reason_jinja_codegen/.venv/bin/python;; python3) py=python3;; *) echo \"python 只能是 agent_mcp、reason_jinja_codegen 或 python3\"; exit 2;; esac; if [ ! -d {cwd} ]; then echo \"cwd 不是目录\"; exit 2; fi; printf \"LOG=%s\\n\" {log}; cd {cwd} && \"$py\" -B {path} {args} > {log} 2>&1; rc=$?; printf \"EXIT=%s\\n\" \"$rc\" >> {log}; tail -n {limit} {log}; exit \"$rc\""
+      ],
+      "mode": "sync",
+      "timeout": 170,
+      "job_timeout": 7200,
+      "redact": true
+    },
+    {
       "name": "count_lines",
       "level": "read",
       "doc": "统计目录或文件的文件数、行数和大小，按第一层目录分开，列出行数最多的文件",
@@ -1396,6 +1455,238 @@
       "mode": "sync",
       "timeout": 60,
       "max_output": 25000
+    },
+    {
+      "name": "json_query",
+      "level": "read",
+      "doc": "按路径从 JSON/JSONL 取值：a.b[0].c，[*] 展开列表，.* 展开字典；fields 让每项只取几个字段；mode=keys 看结构，len 看长度",
+      "params": {
+        "path": {
+          "type": "path",
+          "required": true,
+          "roots": [
+            "/workspace"
+          ],
+          "glob": [
+            "*.json",
+            "*.jsonl"
+          ],
+          "deny": [
+            "*/.git/*",
+            "*/config.json",
+            "*/.config/*",
+            "*/.codex/*",
+            "*/.claude/*",
+            "*credential*",
+            "*secret*",
+            "*token*"
+          ]
+        },
+        "expr": {
+          "type": "text",
+          "max_len": 200,
+          "pattern": "[\\w.\\[\\]*-]{1,200}",
+          "default": "."
+        },
+        "fields": {
+          "type": "text_list",
+          "default": [],
+          "max_items": 12,
+          "pattern": "[\\w.\\[\\]-]{1,80}"
+        },
+        "mode": {
+          "type": "enum",
+          "values": [
+            "value",
+            "keys",
+            "len"
+          ],
+          "default": "value"
+        },
+        "width": {
+          "type": "int",
+          "min": 10,
+          "max": 5000,
+          "default": 200
+        },
+        "limit": {
+          "type": "int",
+          "min": 1,
+          "max": 500,
+          "default": 100
+        }
+      },
+      "cwd": "/workspace/agent_mcp",
+      "steps": [
+        "python3 /workspace/agent_mcp/scripts/cmd/json_query.py {path} {expr} {mode} {width} {fields}"
+      ],
+      "mode": "sync",
+      "timeout": 60,
+      "limit_mode": "head",
+      "redact": true,
+      "max_output": 40000,
+      "truncate": "head"
+    },
+    {
+      "name": "fe_scan",
+      "level": "write",
+      "doc": "前端机器巡检（一次一页，page 给页面名；不给就全部页面）：控制台报错、请求失败、横向滚动条、文字被截掉、超出右边界、残留文字、死链、可访问性（装了 axe-core 时），每个宽度截图；并进 fe_check/scan.json，最后一行摘要。有问题退出码 1",
+      "params": {
+        "dir": {
+          "type": "path",
+          "required": true,
+          "roots": [
+            "/workspace/agent_mcp/workflow_demo/work",
+            "/workspace/agent_mcp/data/tmp"
+          ],
+          "glob": "*",
+          "deny": [
+            "*/.git/*",
+            "*/.config/*",
+            "*/.codex/*",
+            "*/.claude/*"
+          ]
+        },
+        "site": {
+          "type": "text",
+          "required": true,
+          "max_len": 60000
+        },
+        "viewports": {
+          "type": "text",
+          "max_len": 40,
+          "pattern": "[0-9]{3,4}(,[0-9]{3,4}){0,5}",
+          "default": "390,768,1280"
+        },
+        "page": {
+          "type": "text",
+          "max_len": 80,
+          "default": ""
+        }
+      },
+      "cwd": "/workspace/agent_mcp",
+      "steps": [
+        "/opt/kg_pw_venv/bin/python /workspace/agent_mcp/scripts/cmd/fe_tools.py scan {dir} {site} {viewports} {page}"
+      ],
+      "mode": "sync",
+      "timeout": 170,
+      "max_output": 60000
+    },
+    {
+      "name": "fe_interact",
+      "level": "write",
+      "doc": "跑 <dir>/fe_check/interact/ 下的交互脚本（script 给脚本名，一次一个；每个脚本 def run(page, ctx)，ctx.go / login / check / shot），结果写 fe_check/interact.json；有检查失败或脚本出错退出码 1",
+      "params": {
+        "dir": {
+          "type": "path",
+          "required": true,
+          "roots": [
+            "/workspace/agent_mcp/workflow_demo/work",
+            "/workspace/agent_mcp/data/tmp"
+          ],
+          "glob": "*",
+          "deny": [
+            "*/.git/*",
+            "*/.config/*",
+            "*/.codex/*",
+            "*/.claude/*"
+          ]
+        },
+        "site": {
+          "type": "text",
+          "required": true,
+          "max_len": 60000
+        },
+        "script": {
+          "type": "text",
+          "max_len": 80,
+          "pattern": "[\\w.\\-]{0,80}",
+          "default": ""
+        }
+      },
+      "cwd": "/workspace/agent_mcp",
+      "steps": [
+        "/opt/kg_pw_venv/bin/python /workspace/agent_mcp/scripts/cmd/fe_tools.py interact {dir} {site} {script}"
+      ],
+      "mode": "sync",
+      "timeout": 170,
+      "max_output": 60000
+    },
+    {
+      "name": "fe_verify",
+      "level": "read",
+      "doc": "抽查前端问题清单的依据：scan#编号、interact:脚本、截图路径、文件:行，对不上的列出来，有就退出码 1",
+      "params": {
+        "dir": {
+          "type": "path",
+          "required": true,
+          "roots": [
+            "/workspace/agent_mcp/workflow_demo/work",
+            "/workspace/agent_mcp/data/tmp"
+          ],
+          "glob": "*",
+          "deny": [
+            "*/.git/*",
+            "*/.config/*",
+            "*/.codex/*",
+            "*/.claude/*"
+          ]
+        },
+        "record": {
+          "type": "text",
+          "required": true,
+          "max_len": 60000
+        }
+      },
+      "cwd": "/workspace/agent_mcp",
+      "steps": [
+        "/opt/kg_pw_venv/bin/python /workspace/agent_mcp/scripts/cmd/fe_tools.py verify {dir} {record}"
+      ],
+      "mode": "sync",
+      "timeout": 60,
+      "max_output": 60000
+    },
+    {
+      "name": "fe_serve",
+      "level": "write",
+      "doc": "起停前端检查的本机副本：start 跑 <dir>/fe_check/serve.sh start 并等 site 的 base_url 能打开（已经起着就不动），stop 跑 serve.sh stop",
+      "params": {
+        "dir": {
+          "type": "path",
+          "required": true,
+          "roots": [
+            "/workspace/agent_mcp/workflow_demo/work",
+            "/workspace/agent_mcp/data/tmp"
+          ],
+          "glob": "*",
+          "deny": [
+            "*/.git/*",
+            "*/.config/*",
+            "*/.codex/*",
+            "*/.claude/*"
+          ]
+        },
+        "action": {
+          "type": "enum",
+          "required": true,
+          "values": [
+            "start",
+            "stop"
+          ]
+        },
+        "site": {
+          "type": "text",
+          "max_len": 60000,
+          "default": ""
+        }
+      },
+      "cwd": "/workspace/agent_mcp",
+      "steps": [
+        "/opt/kg_pw_venv/bin/python /workspace/agent_mcp/scripts/cmd/fe_tools.py serve {dir} {action} {site}"
+      ],
+      "mode": "sync",
+      "timeout": 150,
+      "max_output": 60000
     }
   ],
   "common": {
