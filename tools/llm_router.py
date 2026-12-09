@@ -772,6 +772,27 @@ def _snapshot_diff(before, after):
     return {k: v[:10] for k, v in (("新增", added), ("删除", removed), ("改动", changed)) if v}
 
 
+def _codex_readonly_check(before, after, repo_mode):
+    """codex 跑完后项目目录快照的比对：返回要报错的差异（dict），没有要报的返回 None。
+
+    repo_mode=True（REPO_SANDBOX，会议看代码）：codex 的 cwd 就是代码目录，靠 read-only 沙箱，
+    行为不变，有差异就返回差异（调用方 raise）。
+    repo_mode=False（project-read-only，验收）：codex 的 cwd 换成 ch.dir/qa_scratch、sandbox 是
+    workspace-write，系统级沙箱只放行 qa_scratch（和 TMPDIR），项目目录不在可写范围，codex 写不了项目。
+    所以项目里的差异只可能来自别的进程（多个流程共用同一个项目目录并行跑：别的流程的工程师、取回脚本），
+    不是 codex 干的——不 raise，只把差异记进 LAST_USAGE["value"]["readonly_diff_ignored"] 留个线索。
+    （claude 的只读看代码、agy 的分支不走这个函数，行为不变，仍然比对后 raise。）"""
+    diff = _snapshot_diff(before, after)
+    if not diff:
+        return None
+    if repo_mode:
+        return diff
+    usage = LAST_USAGE.get("value")
+    if isinstance(usage, dict):
+        usage["readonly_diff_ignored"] = diff
+    return None
+
+
 def _codex_cmd(model, sandbox, cwd, out_file, mcp_env=None, effort="medium", network=None):
     """codex exec 的命令行。提示词从标准输入给（最后的「-」）。
 
@@ -2037,7 +2058,7 @@ def submit_call(prompt, system, model, schema, agentic=None, max_tries=3, timeou
                     LAST_USAGE["value"]["event_log"] = str(event_log)
             if project is not None:
                 repo_mode = agentic.get("sandbox") == REPO_SANDBOX
-                diff = _snapshot_diff(before, _tree_snapshot(project, git=repo_mode))
+                diff = _codex_readonly_check(before, _tree_snapshot(project, git=repo_mode), repo_mode)
                 if diff:
                     raise BackendError(f"codex（{'只读看代码' if repo_mode else '只读验收'}）改动了项目文件：{diff}")
         elif backend.name == "agy":
