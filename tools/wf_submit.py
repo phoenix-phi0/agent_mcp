@@ -256,9 +256,123 @@ MODEL_NAMES = {"summary": "overview"}
 _BACK = {v: k for k, v in MODEL_NAMES.items()}
 
 
-def model_schema(schema):
+# Claude 的工具参数名只认 ^[a-zA-Z0-9_.-]{1,64}$：格式里有中文键（如 record_note 的 状态、正文）时，
+# claude 把整个 submit 工具剔掉，模型只能把结果写在回复里（SCRIBE 12-08～12-09 十次调用全失败，
+# haiku、sonnet 都一样）。挂给 claude 的格式把这类键换成英文别名（说明里注明原名），交上来按格式逐层换回。
+_ASCII_KEY = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+ALIAS_HINTS = {"状态": "state", "结果": "result", "种类": "kind", "标题": "title", "正文": "body",
+               "依据": "evidence", "出处": "source", "原文": "quote", "把握": "confidence",
+               "决定": "decision", "说明": "note", "理由": "reason", "问题": "issue", "建议": "advice"}
+_SUB_ONE = ("items", "additionalProperties", "if", "then", "else", "not", "contains")
+_SUB_MANY = ("allOf", "anyOf", "oneOf", "prefixItems")
+
+
+def _walk_keys(schema, seen):
+    if not isinstance(schema, dict):
+        return
+    props = schema.get("properties")
+    if isinstance(props, dict):
+        for k, v in props.items():
+            seen.setdefault(k, None)
+            _walk_keys(v, seen)
+    for k in _SUB_ONE:
+        _walk_keys(schema.get(k), seen)
+    for k in _SUB_MANY:
+        for v in schema.get(k) or []:
+            _walk_keys(v, seen)
+    for v in (schema.get("$defs") or {}).values():
+        _walk_keys(v, seen)
+
+
+def ascii_names(schema):
+    """格式里所有不合 claude 要求的字段名 → 英文别名（整份格式里唯一，不和已有字段名撞）。没有就是空字典。"""
+    seen = {}
+    _walk_keys(schema, seen)
+    taken = {k for k in seen if _ASCII_KEY.fullmatch(k)}
+    out, n = {}, 0
+    for k in seen:
+        if k in taken:
+            continue
+        alias = ALIAS_HINTS.get(k)
+        while not alias or alias in taken:
+            n += 1
+            alias = f"f{n}"
+        taken.add(alias)
+        out[k] = alias
+    return out
+
+
+def _rename_schema(s, names):
+    if isinstance(s, list):
+        return [_rename_schema(x, names) for x in s]
+    if not isinstance(s, dict):
+        return s
+    out = {}
+    for k, v in s.items():
+        if k == "properties" and isinstance(v, dict):
+            nv = {}
+            for pk, pv in v.items():
+                pv = _rename_schema(pv, names)
+                if pk in names:
+                    pv = dict(pv) if isinstance(pv, dict) else {}
+                    d = pv.get("description") or ""
+                    pv["description"] = (d.rstrip("。") + "。" if d else "") + f"（即「{pk}」字段）"
+                nv[names.get(pk, pk)] = pv
+            out[k] = nv
+        elif k == "required" and isinstance(v, list):
+            out[k] = [names.get(x, x) if isinstance(x, str) else x for x in v]
+        elif k in ("enum", "const", "default", "examples"):
+            out[k] = v
+        else:
+            out[k] = _rename_schema(v, names)
+    return out
+
+
+def _props_of(schema):
+    props = {}
+    if not isinstance(schema, dict):
+        return props
+    for k in ("allOf", "anyOf", "oneOf"):
+        for sub in schema.get(k) or []:
+            props.update(_props_of(sub))
+    for k in ("then", "else"):
+        props.update(_props_of(schema.get(k)))
+    if isinstance(schema.get("properties"), dict):
+        props.update(schema["properties"])
+    return props
+
+
+def _back(schema, value, rev):
+    """按格式逐层把别名换回原字段名；原名和别名都交了以原名为准。"""
+    if isinstance(value, dict) and isinstance(schema, dict):
+        props = _props_of(schema)
+        out = {}
+        for k, v in value.items():
+            orig = rev.get(k)
+            name = orig if orig and orig in props and orig not in value else k
+            sub = props.get(name)
+            if sub is None and isinstance(schema.get("additionalProperties"), dict):
+                sub = schema["additionalProperties"]
+            out[name] = _back(sub, v, rev)
+        return out
+    if isinstance(value, list) and isinstance(schema, dict) and isinstance(schema.get("items"), dict):
+        return [_back(schema["items"], v, rev) for v in value]
+    return value
+
+
+def model_schema(schema, ascii=False):
     """声明给模型的格式：顶层字段按 MODEL_NAMES 改名（required 跟着改），说明里注明对应的旧名。
-    只改顶层；条件规则（if/then）里引用到改名字段的，校验仍按原格式，不影响。"""
+    只改顶层；条件规则（if/then）里引用到改名字段的，校验仍按原格式，不影响。
+    ascii=True（挂给 claude）：再把各层的中文字段名换成英文别名（见 ascii_names）。"""
+    out = _model_schema(schema)
+    if ascii:
+        names = ascii_names(out)
+        if names:
+            out = _rename_schema(out, names)
+    return out
+
+
+def _model_schema(schema):
     props = schema.get("properties")
     if not isinstance(props, dict) or not any(k in props for k in MODEL_NAMES):
         return schema
@@ -278,12 +392,18 @@ def model_schema(schema):
     return out
 
 
-def from_model(schema, args):
+def from_model(schema, args, ascii=False):
     """模型交上来的参数 → 格式里的字段名（overview → summary）。模型照技能直接写了 summary 的也收；
-    两个都写了以 overview 为准。"""
+    两个都写了以 overview 为准。ascii=True：先把英文别名逐层换回中文原名（见 model_schema）。"""
     props = schema.get("properties") or {}
     if not isinstance(args, dict):
         return args
+    if ascii:
+        names = ascii_names(_model_schema(schema))
+        if names:
+            # 嵌套的数组 / 对象写成 JSON 字符串时先解开，才换得到里面的键
+            args = coerce(model_schema(schema, ascii=True), args)
+            args = _back(_model_schema(schema), args, {v: k for k, v in names.items()})
     out = {}
     for k, v in args.items():
         old = _BACK.get(k)
@@ -296,12 +416,17 @@ def from_model(schema, args):
     return out
 
 
-def to_model_text(schema, text):
-    """回给模型的错误信息里，字段名换成它看到的名字。"""
+def to_model_text(schema, text, ascii=False):
+    """回给模型的错误信息里，字段名换成它看到的名字。ascii=True：中文字段名不在正文里替换
+    （会和普通的字撞），在末尾附一行对照。"""
     props = schema.get("properties") or {}
     for old, new in MODEL_NAMES.items():
         if old in props and new not in props:
             text = re.sub(rf"(?<![\w]){old}(?![\w])", new, text)
+    if ascii:
+        names = {k: v for k, v in ascii_names(_model_schema(schema)).items() if k in text}
+        if names:
+            text += "\n（字段名对照：" + "，".join(f"{k} 就是 {v}" for k, v in names.items()) + "）"
     return text
 
 
@@ -326,8 +451,9 @@ class SubmitChannel:
 
     def claude_args(self, extra=None):
         """claude -p 用：挂提交工具这个 MCP 服务（extra 里可以再加别的，如 gsb 探针）。"""
+        # WF_ASCII_KEYS：claude 不收中文参数名，提交工具改用英文别名（见 model_schema）
         cfg = {"mcpServers": {"wf": {"command": sys.executable, "args": [str(SERVER)],
-                                     "env": self.env()}, **(extra or {})}}
+                                     "env": {**self.env(), "WF_ASCII_KEYS": "1"}}, **(extra or {})}}
         return ["--strict-mcp-config", "--mcp-config", json.dumps(cfg, ensure_ascii=False)]
 
     def goose_extension(self):

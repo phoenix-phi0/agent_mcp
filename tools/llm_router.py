@@ -1936,7 +1936,8 @@ def submit_call(prompt, system, model, schema, agentic=None, max_tries=3, timeou
             LAST_USAGE["value"] = usage
             return result
     ask = ("\n\n结果必须调用 submit 工具提交（参数就是结果本身，格式由工具定义）。"
-           + wf_submit.shape_hint(wf_submit.model_schema(schema)) +     # 字段名跟 submit 工具上的一致（summary 叫 overview）
+           # 字段名跟 submit 工具上的一致（summary 叫 overview；claude 的中文字段名换成英文别名）
+           + wf_submit.shape_hint(wf_submit.model_schema(schema, ascii=backend.name == "claude")) +
            "不要把结果写在回复里。提交成功后不要再输出任何内容。")
     ch = wf_submit.SubmitChannel(schema, max_tries)
     LAST_USAGE["value"] = None

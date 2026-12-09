@@ -23,7 +23,9 @@ from tools.wf_submit import (coerce, from_model, model_schema, repair, shape_hin
 
 SCHEMA = json.loads(Path(os.environ["WF_SCHEMA"]).read_text(encoding="utf-8"))
 # 模型看到的格式：summary 改叫 overview（见 wf_submit.MODEL_NAMES）；交上来先改回原名再校验
-SHOWN = model_schema(SCHEMA)
+# WF_ASCII_KEYS=1（claude 挂的）：各层中文字段名换成英文别名，claude 不收中文参数名
+ASCII = os.environ.get("WF_ASCII_KEYS") == "1"
+SHOWN = model_schema(SCHEMA, ascii=ASCII)
 OUT = Path(os.environ["WF_OUT"])
 LOG = Path(os.environ.get("WF_LOG") or str(OUT) + ".log")
 MAX_TRIES = int(os.environ.get("WF_MAX_TRIES") or 3)
@@ -67,7 +69,7 @@ def _call(mid, params):
         _text(mid, f"交错 {MAX_TRIES} 次，不再接受提交。", True)
         return
     # 数组 / 对象字段写成了 JSON 字符串（Claude 常见）：解开再校验，不算交错
-    args = coerce(SCHEMA, from_model(SCHEMA, params.get("arguments")))
+    args = coerce(SCHEMA, from_model(SCHEMA, params.get("arguments"), ascii=ASCII))
     errors = validate(SCHEMA, args)
     if errors:
         # 后面的参数被吞进了某个字符串字段（结尾标签写错）：切出来，切完对了就收，不算交错
@@ -83,14 +85,15 @@ def _call(mid, params):
             WRONG_LEVEL[0] += 1
             _log({"try": TRIES[0], "errors": errors, "wrong_level": True, "arguments": args})
             _text(mid, to_model_text(SCHEMA, hint + "这次不算交错次数，把全部项放进数组、带齐最外层字段，一次交完。"
-                                     "\n格式不对，没有提交：\n- " + "\n- ".join(errors)), True)
+                                     "\n格式不对，没有提交：\n- " + "\n- ".join(errors), ascii=ASCII), True)
             return
         hint = hint or swallow_hint(SCHEMA, args)
         TRIES[0] += 1
         _log({"try": TRIES[0], "errors": errors, "arguments": args})
         left = MAX_TRIES - TRIES[0]
         # 错误信息里的字段名换成模型看到的（summary → overview）
-        _text(mid, to_model_text(SCHEMA, (hint + "\n" if hint else "") + "格式不对，没有提交：\n- " + "\n- ".join(errors))
+        _text(mid, to_model_text(SCHEMA, (hint + "\n" if hint else "") + "格式不对，没有提交：\n- " + "\n- ".join(errors),
+                                 ascii=ASCII)
               + (f"\n改正后再调用 submit（还能再交 {left} 次）。" if left else "\n次数用完，这一步失败。"), True)
         return
     tmp = OUT.with_name(OUT.name + ".tmp")

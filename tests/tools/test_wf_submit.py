@@ -147,7 +147,8 @@ def run():
         s.close()
     from tools import llm_router
     import inspect
-    check('shape_hint(wf_submit.model_schema(schema))' in inspect.getsource(llm_router.submit_call),
+    check('shape_hint(wf_submit.model_schema(schema, ascii=backend.name == "claude"))'
+          in inspect.getsource(llm_router.submit_call),
           'submit_call 给模型的提交说明里也带上这句，字段名跟工具上一致')
     check('一次 submit 里写完' in hint and '不要贴大段原文' in hint and '不要写成一段 JSON 字符串' in hint,
           '说明里还写了：一次交完、证据写短、数组不要写成字符串')
