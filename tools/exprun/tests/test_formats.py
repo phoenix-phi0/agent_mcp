@@ -106,6 +106,10 @@ def test_exp_next_v4_matches_base_except_additions():
     stripped = copy.deepcopy(v4)
     stripped.pop("title", None)
     stripped["properties"]["step"]["properties"].pop("job_spec", None)
+    # v4 的 action 说明补了「花钱提交只由总调度派」（提交 e0a3da5），只比结构不比这句说明
+    base = copy.deepcopy(base)
+    stripped["properties"]["action"].pop("description", None)
+    base["properties"]["action"].pop("description", None)
 
     assert stripped == base
 
