@@ -224,10 +224,39 @@ class _Control:
         return _load(f) if f and f.is_file() else self.cfg
 
     def decide(self, req):
+        self._src = {}
         out = self._decide(req)
         out["carry"] = self.carry.get(req["step"], [])
         out["failed"] = out["carry"]
+        if out["action"] in ("run", "wait") and self._src:
+            out["override"] = self._source(req, out)
         return out
+
+    def _source(self, req, out):
+        """这一步实际用的卡、模型和各自的来源（execute / reject / item / node / role / flow / card）。"""
+        s = self._src
+        go, verdict = s["go"], s["verdict"]
+        role, model = out.get("role"), out.get("model")
+        if not role:
+            card_from = "flow"
+        elif out.get("by") == "reject" and role == verdict.get("role"):
+            card_from = "reject"
+        elif out.get("by") == "execute" and role == go.get("role"):
+            card_from = "execute"
+        else:
+            card_from = s["role_by"]
+        if not model:
+            model_from = "card"         # 卡里写的默认模型
+        elif out.get("by") == "reject" and model == verdict.get("model"):
+            model_from = "reject"
+        elif out.get("by") == "execute" and model == go.get("model"):
+            model_from = "execute"
+        elif model == s["ic_model"]:
+            model_from = "item"
+        else:
+            model_from = s["model_by"]
+        return {"node": req["name"], "default_role": req["role"], "card": role or req["role"],
+                "card_from": card_from, "model": model, "model_from": model_from}
 
     @staticmethod
     def _revised(event, revisions):
@@ -250,11 +279,15 @@ class _Control:
                 "notes": cfg.get("notes", {}).get(key, []), "confirm": [],
                 "reason": None, "after": False, "revise": None}
         go = cfg.get("go", {}).get(key, {})
-        current_role = go.get("role") or cfg.get("roles", {}).get(req["role"]) or req["role"]
+        # 优先级：当次 execute（go）> 分配清单单项（item_controls，只有模型）> 按节点 > 按角色 > 流程原值
+        role_ov, role_by = _override(cfg, "roles", req["name"], req["role"])
+        model_ov, model_by = _override(cfg, "models", req["name"], req["role"])
+        current_role = go.get("role") or role_ov or req["role"]
         item = req.get("item")
         ic = _item_control(cfg, dict(item, agent=current_role) if item else None)
-        plan = {"model": ic.get("model") or cfg.get("models", {}).get(req["role"]),
-                "role": cfg.get("roles", {}).get(req["role"])}
+        plan = {"model": ic.get("model") or model_ov, "role": role_ov}
+        self._src = {"go": go, "ic_model": ic.get("model"), "role_ov": role_ov, "role_by": role_by,
+                     "model_ov": model_ov, "model_by": model_by, "verdict": {}}
         names = {req["name"], req["role"], go.get("role") or plan["role"]}
 
         node_confirm = req.get("confirm_node")      # 流程里节点写了「确认 之后/之前/前后」
@@ -272,8 +305,9 @@ class _Control:
         def rejected_run(verdict, previous):
             use_role = verdict.get("role") or plan["role"]
             retry_ic = _item_control(cfg, dict(item, agent=use_role or req["role"]) if item else None)
+            self._src.update(verdict=verdict, ic_model=retry_ic.get("model"))
             return {**meta, "action": "run", "by": "reject", "role": use_role,
-                    "model": verdict.get("model") or retry_ic.get("model") or cfg.get("models", {}).get(req["role"]),
+                    "model": verdict.get("model") or retry_ic.get("model") or model_ov,
                     "previous": previous,
                     "attempt": len(self.carry.get(k, [])) + 1, **after(use_role)}
 
@@ -658,13 +692,91 @@ def _check_card(card):
     return card
 
 
-def _check_maps(models, roles):
-    for k, v in (models or {}).items():
-        _check_card(k)
-        _check_model(v)
-    for k, v in (roles or {}).items():
-        _check_card(k)
-        _check_card(v)
+def _check_maps(models, roles, nodes=None, known_roles=()):
+    """roles / models 的键可以是卡名（按角色）或流程里的节点名（按节点，只影响这个名字的节点）。
+    nodes 是流程的节点名清单（拿不到时为 None）。返回 (每个键算按节点还是按角色, 警告)。"""
+    by = {"roles": {}, "models": {}}
+    warnings = []
+    for kind, mapping, check in (("models", models, _check_model), ("roles", roles, _check_card)):
+        if mapping is None:
+            continue
+        if not isinstance(mapping, dict):
+            raise ControlError(f"{kind} 要是对象（角色名或节点名 → {'模型' if kind == 'models' else '卡'}）")
+        for k, v in mapping.items():
+            if not isinstance(k, str) or not k.strip() or len(k) > 80 or "\n" in k:
+                raise ControlError(f"{kind} 的键无效：{k!r}（写角色卡名或节点名）")
+            check(v)
+            card_like = bool(_CARD.fullmatch(k))
+            if nodes is not None and k in nodes:
+                by[kind][k] = "node"
+                if card_like and k in known_roles:
+                    warnings.append(f"{kind}.{k}：节点名和角色名同名，按节点处理（只影响叫 {k} 的节点）")
+            elif card_like:
+                by[kind][k] = "role"
+            elif nodes is not None:
+                raise ControlError(f"{kind} 的键 {k} 既不是角色卡名，也不是这个流程里的节点名；"
+                                   f"可用节点：{'、'.join(nodes) or '（无）'}")
+            else:
+                by[kind][k] = "node"
+                warnings.append(f"{kind}.{k}：拿不到流程的节点清单，没法确认有叫 {k} 的节点，按节点名处理")
+    return by, warnings
+
+
+def _wf_nodes(script):
+    """流程脚本里的任务节点名（按出现顺序，去重）和写死的角色名。解析不了返回 (None, set())。"""
+    from verbs.workflow._workflow import parse
+    try:
+        tree = parse(script or "")
+    except Exception:
+        return None, set()
+    nodes, roles = [], set()
+
+    def scan(block):
+        for line, _, children in block:
+            fields = {row.partition(" ")[0]: row.partition(" ")[2].strip() for row, _, kids in children if not kids}
+            if children and "记录" in fields and ("角色" in fields or "指令" in fields):
+                if line not in nodes:
+                    nodes.append(line)
+                if _CARD.fullmatch(fields.get("角色", "")):
+                    roles.add(fields["角色"])
+            elif children:
+                scan(children)
+            m = re.match(r"^角色清单\s+\w+\s+([A-Za-z][\w ,]*)$", line)
+            if m:
+                roles.update(r for r in re.split(r"[\s,]+", m[1]) if r)
+
+    scan(tree)
+    return (nodes or None), roles
+
+
+def _trace_nodes(t):
+    nodes, roles = _wf_nodes((t or {}).get("script"))
+    roles |= {e.get("default_role") or e.get("role") for e in (t or {}).get("events", [])
+              if e.get("type") == "task" and e.get("role")}
+    for e in (t or {}).get("events", []):
+        if e.get("type") == "roster":
+            roles |= {r.get("name") for r in e.get("roles", [])}
+    return nodes, roles
+
+
+def _override(cfg, kind, name, role):
+    """按节点 > 按角色取 roles / models 的覆盖。返回 (值, "node"/"role")，没有就 (None, None)。
+    键的归类存在 cfg["override_by"]（configure/start 时定）；老控制文件没有归类：节点名先、角色名后。"""
+    mapping = cfg.get(kind) or {}
+    by = (cfg.get("override_by") or {}).get(kind) or {}
+    if name in mapping and by.get(name, "node") == "node":
+        return mapping[name], "node"
+    if role in mapping and by.get(role, "role") == "role":
+        return mapping[role], "role"
+    return None, None
+
+
+def _overrides(cfg):
+    """status / 查看器用：每条长期覆盖是按节点还是按角色。"""
+    by = cfg.get("override_by") or {}
+    return [{"kind": kind, "key": k, "value": v,
+             "by": (by.get(kind) or {}).get(k) or ("role" if _CARD.fullmatch(k) else "node")}
+            for kind in ("roles", "models") for k, v in (cfg.get(kind) or {}).items()]
 
 
 def _rel(p):
@@ -712,7 +824,7 @@ def start(workdir, entry="run.zs", mode="step", stop_roles=None, models=None, ro
         raise ControlError(f"入口脚本不存在：{wd / entry}")
     if mode not in _MODES:
         raise ControlError(f"mode 只能是 {_MODES}")
-    _check_maps(models, roles)
+    _check_maps(models, roles)          # 先查形状；节点存不存在要等第一遍跑出记录（有流程脚本）再查
     before = _before_setting(stop_roles, confirm_before)
     if confirm_after is not None:
         _check_rules(confirm_after)
@@ -726,7 +838,8 @@ def start(workdir, entry="run.zs", mode="step", stop_roles=None, models=None, ro
            "roles": dict(roles or {}), "submitted": {}, "go": {}, "worker": None, "history": []}
     cfg["vars"] = params        # 空的也存：入口声明了必填参数时，回放时按空的绑定会报「缺少必填参数」
     _log(cfg, "start", mode=mode, actor=actor,
-         confirm_after=cfg["confirm_after"], max_attempts=cfg["max_attempts"])
+         confirm_after=cfg["confirm_after"], max_attempts=cfg["max_attempts"],
+         **({"models": cfg["models"]} if cfg["models"] else {}), **({"roles": cfg["roles"]} if cfg["roles"] else {}))
     # 第一遍只走到第一个节点就停，不调模型；有了记录文件再按 mode 往下走
     try:
         trace = _advance(None, cfg, client, force_step=True, workdir=wd)
@@ -736,11 +849,28 @@ def start(workdir, entry="run.zs", mode="step", stop_roles=None, models=None, ro
         raise ControlError(f"入口脚本没能开始编排：{e}") from e
     if trace is None:
         raise ControlError("入口脚本跑完了，没有执行编排")
+    warnings, known_roles = [], set()
+    if models or roles:
+        nodes, known_roles = _trace_nodes(_load(trace))
+        try:
+            by, warnings = _check_maps(models, roles, nodes, known_roles)
+        except ControlError:
+            # 键写错（不是卡名也不是节点名）：这次启动作废，不留半截记录
+            Path(trace).unlink(missing_ok=True)
+            raise
+        cfg["override_by"] = by
+        cfg["history"][-1].update(override_by=by, **({"warnings": warnings} if warnings else {}))
     with _ctl_lock(trace):
         _dump(_side(trace, ".ctl"), cfg)
+    if any(v == "node" and k in known_roles for m in cfg.get("override_by", {}).values() for k, v in m.items()):
+        # 节点名和角色名同名：第一遍停下时还没有归类，按归类重走到第一个节点，停点上的卡以归类为准
+        _advance(trace, cfg, client, force_step=True, workdir=wd)
     if mode == "auto" and _load(trace).get("status") == "waiting":
         _continue(trace, wait, client)
-    return status(trace)
+    out = status(trace)
+    if warnings:
+        out["warnings"] = warnings
+    return out
 
 
 def status(run, detail=False):
@@ -769,7 +899,7 @@ def status(run, detail=False):
             if after is not None and "actor" in after:
                 row["actor"] = after["actor"]
         row["revised"] = bool(e.get("revisions"))
-        for k in ("default_role", "source", "model_override", "error", "actor", "confirm"):
+        for k in ("default_role", "source", "model_override", "override", "error", "actor", "confirm"):
             if e.get(k):
                 row[k] = e[k]
         if detail and "result" in e:
@@ -780,6 +910,8 @@ def status(run, detail=False):
            "stop_roles": _rules(cfg, "before"), "confirm_after": _rules(cfg, "confirm_after"),
            "max_attempts": cfg.get("max_attempts", 4),
            "models": cfg.get("models", {}), "roles": cfg.get("roles", {}), "vars": cfg.get("vars", {}),
+           # 每条 roles / models 覆盖是按节点（by=node）还是按角色（by=role）
+           "overrides": _overrides(cfg),
            "worker_alive": alive, "resumes": t.get("resumes", 0), "steps": steps}
     if handoff:
         out["handoff"] = handoff    # 等服务接手（交结果的进程里没有模型的 key）；超过一分钟还在就是服务没开轮询
@@ -854,8 +986,10 @@ def execute(run, model=None, role=None, step=None, wait=False, client=None, note
         t = _settle(p, cfg, t, client)
         pend = _pending(t, step)
         _check_phase(pend, "before")
-        use_role = role or cfg.get("roles", {}).get(pend.get("role")) or pend.get("role")
-        ext = None if (model or cfg.get("models", {}).get(pend.get("role"))) else _external(t.get("workdir"), use_role)
+        role_ov, _ = _override(cfg, "roles", pend.get("name"), pend.get("role"))
+        model_ov, _ = _override(cfg, "models", pend.get("name"), pend.get("role"))
+        use_role = role or role_ov or pend.get("role")
+        ext = None if (model or model_ov) else _external(t.get("workdir"), use_role)
         if ext == "muse":
             raise ControlError(f"第 {pend['step']} 步交给 Muse（{use_role}）：等 Muse 认领 musebatch 的任务、set_task 交；"
                                f"不等它就换卡或换模型再执行")
@@ -988,13 +1122,19 @@ def plan(run, record=None):
                       if status in states), "todo")
         step = related[-1]["step"] if related else None
         go = cfg.get("go", {}).get(str(step), {})
-        effective_role = go.get("role") or cfg.get("roles", {}).get(role) or role
+        # 按节点的覆盖：已经跑过的用实际节点名，还没跑的看遍历块里的节点（有一个节点换了就算）
+        node_names = [related[-1].get("name")] if related else info.get("nodes", [])
+        role_ov, role_by = next((ov for ov in (_override(cfg, "roles", nm, role) for nm in node_names) if ov[0]),
+                                _override(cfg, "roles", None, role))
+        effective_role = go.get("role") or role_ov or role
+        card_from = "execute" if go.get("role") else role_by or "flow"
         ic = _item_control(cfg, dict(record=record, index=index, key=_item_key(item, info), agent=effective_role))
         names = set(info.get("nodes", [])) | {role, effective_role}
         before = ic.get("confirm_before")
         after = ic.get("confirm_after")
-        rows.append(dict(index=index, state=state, item=item, cost=_plan_card(t, role)["cost"], step=step,
-                         control=ic or None,
+        # 清单项没有 agent（遍历的不是按角色分配的清单，如实验步骤、架构的模块）：没有卡可查，成本记空
+        rows.append(dict(index=index, state=state, item=item, cost=_plan_card(t, role)["cost"] if role else None, step=step,
+                         control=ic or None, card=effective_role, card_from=card_from,
                          confirm_before=before if before is not None else cfg.get("mode") == "step" or _match(_rules(cfg, "before"), names) is not None,
                          confirm_after=after if after is not None else _match(_rules(cfg, "after"), names) is not None))
     why = "后台还在跑" if _alive(cfg) else "运行已结束" if t.get("status") in ("done", "aborted") else None
@@ -1241,8 +1381,9 @@ def configure(run, stop_roles=None, models=None, roles=None, confirm_before=None
     """None = 不改；传 {} / [] = 清空。只影响还没跑的节点。"""
     _check_actor(actor)
     with _ctl_lock(run):
-        p, cf, cfg, _ = _open(run)
-        _check_maps(models, roles)
+        p, cf, cfg, t = _open(run)
+        nodes, known_roles = _trace_nodes(t)
+        by, warnings = _check_maps(models, roles, nodes, known_roles)
         before = _before_setting(stop_roles, confirm_before)
         if confirm_after is not None:
             _check_rules(confirm_after)
@@ -1254,14 +1395,22 @@ def configure(run, stop_roles=None, models=None, roles=None, confirm_before=None
             cfg["confirm_after"] = list(confirm_after)
         if max_attempts is not None:
             cfg["max_attempts"] = max_attempts
-        if models is not None:
-            cfg["models"] = dict(models)
-        if roles is not None:
-            cfg["roles"] = dict(roles)
+        changed = {}
+        for kind, mapping in (("models", models), ("roles", roles)):
+            if mapping is not None:
+                old = cfg.get(kind) or {}
+                changed[kind] = {"from": old, "to": dict(mapping)}
+                cfg[kind] = dict(mapping)
+                cfg.setdefault("override_by", {})[kind] = by[kind]
         _log(cfg, "configure", stop_roles=before, confirm_before=before, models=models, roles=roles,
-             confirm_after=confirm_after, max_attempts=max_attempts, actor=actor)
+             confirm_after=confirm_after, max_attempts=max_attempts, actor=actor,
+             **({"override_by": {k: by[k] for k in changed}, "changed": changed} if changed else {}),
+             **({"warnings": warnings} if warnings else {}))
         _dump(cf, cfg)
-    return status(p)
+    out = status(p)
+    if warnings:
+        out["warnings"] = warnings
+    return out
 
 
 def rewind(run, step, client=None, actor="workflow_ctl"):

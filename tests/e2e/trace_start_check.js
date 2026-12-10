@@ -80,8 +80,11 @@ const cases = {
     assert(p.panel().textContent.includes('甲需求'));
     assert.deepStrictEqual(Array.from(p.d.querySelectorAll('#start-panel [data-start-rule="confirm_after"]')).map(x => x.value),
       ['设计', '实现', 'ARCHITECT', 'ENGINEER']);
+    // 覆盖表：先角色（按角色）再节点（按节点，只换这个名字的节点）
     assert.deepStrictEqual(Array.from(p.d.querySelectorAll('#start-panel [data-start-role][data-start-kind="card"]')).map(x => x.getAttribute('data-start-role')),
-      ['ARCHITECT', 'ENGINEER']);
+      ['ARCHITECT', 'ENGINEER', '设计', '实现']);
+    assert.deepStrictEqual(Array.from(p.d.querySelectorAll('#start-panel [data-start-role][data-start-kind="card"]')).map(x => x.closest('tr').querySelector('td .hint').textContent),
+      ['按角色', '按角色', '按节点', '按节点']);
     assert.equal(p.q('[data-start-field="mode"]').value, 'auto');
     assert.equal(p.q('[data-start-field="max_attempts"]').value, '4');
     p.close();
@@ -119,7 +122,7 @@ const cases = {
     p.set('[data-start-field="max_attempts"]', '7');
     p.set('[data-start-field="entry"]', 'run_b.zs');
     assert.deepStrictEqual(Array.from(p.d.querySelectorAll('#start-panel [data-start-role][data-start-kind="card"]')).map(x => x.getAttribute('data-start-role')),
-      ['QA_ENGINEER'], '换入口后角色跟着换');
+      ['QA_ENGINEER', '验收'], '换入口后角色和节点跟着换');
     assert.equal(p.q('[data-start-field="mode"]').value, 'step');
     assert.equal(p.q('[data-start-field="max_attempts"]').value, '7');
     p.click('[data-start="go"]'); p.click('[data-start="go-yes"]'); await wait();

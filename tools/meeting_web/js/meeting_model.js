@@ -3,12 +3,12 @@
 // 所以单独开的会（meeting_workflow）和嵌在别的流程里的会（如前端流程的「评审发言 / 评审判断 / 评审结论」）用同一个会议室。
 // 嵌在流程里的会：步骤名统一成「发言 / 追问 / 主持判断 / 会议结论」再往下用。
 
+import { t } from './i18n.js';
+
 export const MEETING_WORKFLOW = 'meeting_workflow';
 export const MEETING_FORMATS = new Set(['speech', 'meeting_check', 'meeting_decision']);
-const WORKFLOW_LABEL = {
-  frontend_workflow: '前端流程', project_workflow: '整项目流程', project_meeting_workflow: '整项目流程（架构评审会）',
-  refactor_workflow: '重构流程', change_workflow: '改项目流程',
-};
+// 流程的显示名（i18n 键 model.wf.<流程名>）；不认识的流程显示原名
+const WORKFLOW_LABELED = new Set(['frontend_workflow', 'project_workflow', 'project_meeting_workflow', 'refactor_workflow', 'change_workflow']);
 
 export function splitNames(str) {
   if (str === null || str === undefined) return [];
@@ -69,14 +69,14 @@ export function meetingTopic(run) {
   if (typeof inputs.topic === 'string' && inputs.topic) return inputs.topic;
   if (isEmbedded(run)) {
     const wf = str(run.workflow);
-    const label = WORKFLOW_LABEL[wf] || wf;
+    const label = WORKFLOW_LABELED.has(wf) ? t('model.wf.' + wf) : wf;
     const goal = [vars.content, vars.goal, vars.brief, inputs.content, inputs.goal, inputs.task]
       .find((x) => typeof x === 'string' && x);
     const chars = goal ? Array.from(goal) : [];
     const brief = chars.length ? chars.slice(0, 40).join('') + (chars.length > 40 ? '…' : '') : '';
-    return `「${label}」里的会` + (brief ? `：${brief}` : '');
+    return t('model.embeddedTopic', { label }) + (brief ? `：${brief}` : '');
   }
-  return '（没有记录议题）';
+  return t('list.noTopic');
 }
 
 // 每个 step 取最后一条 task 事件（数组里靠后的为准），只留会议步骤，按 step 升序返回条目
@@ -190,9 +190,9 @@ export function buildMeeting(run) {
     status,
     error: (run && run.error) || null,
     topic: meetingTopic(run),
-    background: vars.background || (embedded ? '（会议材料在每一步的参考文本里，轮到你时在表单上方可以展开看）' : '无'),
+    background: vars.background || (embedded ? t('model.embeddedBackground') : t('model.noBackground')),
     attendees,
-    moderator: vars.moderator || (embedded && modEntry ? modEntry.role : (embedded ? '（还没轮到主持人）' : 'MODERATOR')),
+    moderator: vars.moderator || (embedded && modEntry ? modEntry.role : (embedded ? t('model.noModeratorYet') : 'MODERATOR')),
     rounds,
     decision,
     running,

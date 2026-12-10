@@ -1,3 +1,5 @@
+import { t } from './i18n.js';
+
 const DIRECT = new Set(['id', 'href', 'type', 'name', 'for', 'placeholder', 'role', 'rows', 'title', 'min', 'max']);
 const BOOL = new Set(['hidden', 'disabled', 'checked', 'required', 'novalidate', 'value', 'selected']);
 
@@ -51,33 +53,34 @@ export function clearMessage() {
   m.removeAttribute('data-kind');
 }
 
-const STATUS = {
-  outside: '流程在做会议以外的事', running: '进行中', waiting: '等待中', done: '已结束', error: '出错', aborted: '已中止', interrupted: '被打断' };
+const STATUS_KEYS = new Set(['outside', 'running', 'waiting', 'done', 'error', 'aborted', 'interrupted']);
 export function statusLabel(status) {
-  return STATUS[status] || status;
+  return STATUS_KEYS.has(status) ? t('status.' + status) : status;
 }
 
+// 步骤名（流程里的固定名字，不译）→ 显示用的动作
 export const STEP_VERB = { '发言': '发言', '追问': '回答追问', '主持判断': '判断', '会议结论': '写结论' };
+const STEP_VERB_KEY = { '发言': 'verb.speech', '追问': 'verb.reply', '主持判断': 'verb.check', '会议结论': 'verb.decision' };
 export function stepVerb(name) {
-  return STEP_VERB[name] || name;
+  return STEP_VERB_KEY[name] ? t(STEP_VERB_KEY[name]) : name;
 }
 
 export function turnLine(status, cur, { me, write, error } = {}) {
   switch (status) {
     case 'running':
-      return { state: 'running', text: cur ? `${cur.role} 正在${stepVerb(cur.name)}…` : '会议进行中…' };
+      return { state: 'running', text: cur ? t('turn.running', { role: cur.role, verb: stepVerb(cur.name) }) : t('turn.runningAny') };
     case 'waiting': {
       const c = cur || {};
       if (write && c.role === me && (c.reason === undefined || c.reason === null || c.reason === 'human')) {
-        return { state: 'waiting-me', text: `轮到你（${c.role}）${stepVerb(c.name)}` };
+        return { state: 'waiting-me', text: t('turn.waitingMe', { role: c.role, verb: stepVerb(c.name) }) };
       }
-      return { state: 'waiting-other', text: `等 ${c.role} ${stepVerb(c.name)}…` };
+      return { state: 'waiting-other', text: t('turn.waitingOther', { role: c.role, verb: stepVerb(c.name) }) };
     }
-    case 'done': return { state: 'done', text: '会议已结束' };
-    case 'outside': return { state: 'outside', text: '流程在做会议以外的事（会议还没开始，或开完了在等别的步骤）' };
-    case 'error': return { state: 'error', text: `会议出错：${error || '未知错误'}` };
-    case 'aborted': return { state: 'aborted', text: '会议已被中止' };
-    case 'interrupted': return { state: 'interrupted', text: '会议被打断了（服务重启过），要在查看器里点续跑' };
+    case 'done': return { state: 'done', text: t('turn.done') };
+    case 'outside': return { state: 'outside', text: t('turn.outside') };
+    case 'error': return { state: 'error', text: t('turn.error', { error: error || t('turn.unknownError') }) };
+    case 'aborted': return { state: 'aborted', text: t('turn.aborted') };
+    case 'interrupted': return { state: 'interrupted', text: t('turn.interrupted') };
     default: return { state: status, text: statusLabel(status) };
   }
 }

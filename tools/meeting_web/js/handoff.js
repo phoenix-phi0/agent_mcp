@@ -3,17 +3,16 @@
 // 只在：可写、会议已开完（done）、结论已出（decision ok）时出现；出现后不随轮询重画，免得冲掉正在改的内容。
 import { h, clear, showMessage, clearMessage } from './ui.js';
 import { getEntries, startRun } from './api.js';
+import { t } from './i18n.js';
 
 // 承接会议结论的参数：入口声明了哪个就填哪个（按这个顺序认第一个）
 export const TEXT_PARAMS = ['content', 'goal'];
 export const VALUE_MAX = 4000;
-const LABELS = {
-  content: '需求（已按会议结论填好，可以改）',
-  goal: '目标（已按会议结论填好，可以改）',
-  project: '项目目录（work/ 下；用一个新名字，不要和已有项目重名）',
-  review_attendees: '评审会参会者（逗号分隔，按发言顺序；想自己参加就加上 HUMAN）',
-  moderator: '评审会主持人（不填是 MODERATOR；填 HUMAN 就是你来主持）',
-};
+// 已知参数的界面说明（i18n 键 handoff.label.<参数名>）；别的参数直接显示参数名
+const LABELED = new Set(['content', 'goal', 'project', 'review_attendees', 'moderator']);
+function paramLabel(name) {
+  return LABELED.has(name) ? t('handoff.label.' + name) : name;
+}
 
 export function targetParam(entry) {
   const names = new Set((entry && Array.isArray(entry.params) ? entry.params : []).map((p) => p && p.name));
@@ -39,7 +38,7 @@ export function handoffText(m) {
   const dissent = listOf(r.dissent);
   if (dissent.length) out.push('保留意见：', ...dissent.map((x) => '- ' + str(x)));
   const bg = str(m && m.background).trim();
-  if (bg && bg !== '无') out.push('会议背景：' + bg);
+  if (bg && bg !== '无' && bg !== t('model.noBackground')) out.push('会议背景：' + bg);
   return Array.from(out.join('\n')).slice(0, VALUE_MAX).join('');
 }
 
@@ -76,10 +75,10 @@ export function createHandoff(container, opts) {
     clear(container);
     // 不是每场会都要交给流程：默认只是结论下面一个小链接，点开才展开
     const body = h('div', { class: 'handoff-body' },
-      h('p', { class: 'handoff-hint' }, '把会议结论当成需求，交给一个流程去做。不需要就不用管。'),
-      h('p', { id: 'handoff-loading' }, '加载入口…'));
+      h('p', { class: 'handoff-hint' }, t('handoff.hint')),
+      h('p', { id: 'handoff-loading' }, t('handoff.loading')));
     const box = h('details', { id: 'handoff' },
-      h('summary', null, h('span', { class: 'handoff-title' }, '交给流程')),
+      h('summary', null, h('span', { class: 'handoff-title' }, t('handoff.title'))),
       body);
     box.addEventListener('toggle', () => {
       if (box.open && typeof box.scrollIntoView === 'function') {
@@ -93,22 +92,21 @@ export function createHandoff(container, opts) {
     } catch (e) {
       if (!alive || !box.isConnected) return;
       box.querySelector('#handoff-loading').remove();
-      body.appendChild(h('p', { id: 'handoff-error' }, '取不到能启动的流程：' + (e && e.message ? e.message : String(e))));
+      body.appendChild(h('p', { id: 'handoff-error' }, t('handoff.loadFailed', { msg: e && e.message ? e.message : String(e) })));
       return;
     }
     if (!alive || !box.isConnected) return;
     box.querySelector('#handoff-loading').remove();
     const usable = entries.filter((e) => e && e.entry !== 'meeting.zs' && targetParam(e));
     if (!usable.length) {
-      body.appendChild(h('p', { id: 'handoff-none' },
-        '没有能接收会议结论的流程：入口脚本要用「# 参数：」声明 content 或 goal。'));
+      body.appendChild(h('p', { id: 'handoff-none' }, t('handoff.none')));
       return;
     }
 
     const select = h('select', { id: 'handoff-entry' },
       usable.map((e) => h('option', { value: e.entry }, `${str(e.title) || e.entry}（${e.entry}）`)));
     const params = h('div', { id: 'handoff-params' });
-    const button = h('button', { id: 'handoff-start', type: 'submit' }, '启动流程');
+    const button = h('button', { id: 'handoff-start', type: 'submit' }, t('handoff.start'));
     const result = h('div', { id: 'handoff-result' });
 
     function renderParams() {
@@ -127,7 +125,7 @@ export function createHandoff(container, opts) {
         }
         if (p.required) control.setAttribute('data-required', 'true');
         params.appendChild(h('div', { class: p.name === target ? 'form-field handoff-wide' : 'form-field' },
-          h('label', { for: id }, (LABELS[p.name] || p.name) + (p.required ? '（必填）' : '')), control));
+          h('label', { for: id }, paramLabel(p.name) + (p.required ? t('handoff.required') : '')), control));
       }
     }
 
@@ -140,13 +138,13 @@ export function createHandoff(container, opts) {
         const v = el.value.trim();
         if (!v) {
           if (el.getAttribute('data-required') === 'true') {
-            showMessage('error', `请填写 ${el.getAttribute('data-param')}`);
+            showMessage('error', t('handoff.errRequired', { param: el.getAttribute('data-param') }));
             return;
           }
           continue;
         }
         if (Array.from(v).length > VALUE_MAX) {
-          showMessage('error', `${el.getAttribute('data-param')} 最多 ${VALUE_MAX} 字`);
+          showMessage('error', t('handoff.errMax', { param: el.getAttribute('data-param'), max: VALUE_MAX }));
           return;
         }
         vars[el.getAttribute('data-param')] = v;
@@ -159,12 +157,12 @@ export function createHandoff(container, opts) {
         if (!alive) return;
         clear(result);
         result.appendChild(h('p', { id: 'handoff-started', 'data-run': r.name },
-          '已启动：', h('a', { id: 'handoff-link', href: '../#run=' + encodeURIComponent(r.name), target: '_blank' }, r.name),
-          '（在查看器里看进度）'));
-        showMessage('ok', '流程已启动');
+          t('handoff.started'), h('a', { id: 'handoff-link', href: '../#run=' + encodeURIComponent(r.name), target: '_blank' }, r.name),
+          t('handoff.startedHint')));
+        showMessage('ok', t('handoff.startedMsg'));
       } catch (e) {
         if (!alive) return;
-        let text = e && e.message ? e.message : '启动失败';
+        let text = e && e.message ? e.message : t('handoff.startFailed');
         if (e && Array.isArray(e.errors) && e.errors.length) {
           text += e.errors.map((x) => `（${str(x && x.path)}：${str(x && x.message)}）`).join('');
         }
@@ -177,7 +175,7 @@ export function createHandoff(container, opts) {
 
     select.addEventListener('change', renderParams);
     body.appendChild(h('form', { id: 'handoff-form', novalidate: true, onsubmit: onSubmit },
-      h('div', { class: 'form-field' }, h('label', { for: 'handoff-entry' }, '交给哪个流程'), select),
+      h('div', { class: 'form-field' }, h('label', { for: 'handoff-entry' }, t('handoff.entry')), select),
       params,
       h('p', { class: 'panel-actions' }, button)));
     body.appendChild(result);

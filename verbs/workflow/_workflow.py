@@ -568,6 +568,8 @@ def run(engine, script, call_agent, name="workflow", describe=None, load_format=
                                    notes=decision.get("notes", []))
                     if last_error:
                         pending["last_error"] = last_error
+                    if decision.get("override"):
+                        pending["override"] = decision["override"]
                     if describe is not None:
                         try:
                             pending.update(describe(engine, use_role, task, context, model=use_model, **extra))
@@ -635,6 +637,9 @@ def run(engine, script, call_agent, name="workflow", describe=None, load_format=
                     event["source"] = decision["by"]
                 if use_model:
                     event["model_override"] = use_model
+                if decision.get("override"):
+                    # 实际用的卡、模型和来源（execute / item / node / role …，见 workflow_ctl._Control._source）
+                    event["override"] = decision["override"]
                 # 先写一条进行中的事件：查看器在调用期间就能看到停在哪一步
                 ev = trace.add(**event, status="running")
                 engine._wf_last_call = {}

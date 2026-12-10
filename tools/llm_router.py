@@ -978,13 +978,15 @@ def agy_slug(model) -> str:
     return f"{fam}-{effort}"
 
 
-def _agy_settings(kind, cwd=None, commands=()):
+def _agy_settings(kind, cwd=None, commands=(), read=()):
     """--settings 的内容。kind：
     chat      纯问答 / 按格式提交：deny write_file(*)，不放任何命令
     agentic   在 cwd 干活：allow write_file(cwd)，deny cwd/.git 和 cwd 祖先目录里的其他项（allow 本身管不住 cwd 外）
     readonly  只读验收：deny write_file(*)（实测会盖掉任何 allow write_file，所以临时目录也不放，pytest 的临时文件
               经 TMPDIR 由测试进程自己写，不经 agy 的写文件工具），放行 commands
-    三种都带 agbatch.ALWAYS_DENY（sudo、rm -rf、curl、wget、写 .git/ 和凭据目录、读 ~/.ssh）。"""
+    三种都带 agbatch.ALWAYS_DENY（sudo、rm -rf、curl、wget、写 .git/ 和凭据目录、读 ~/.ssh）。
+    read：额外允许读的目录（allow read_file(目录)）。agy 默认只让读 cwd，只读验收的 cwd 是空的 qa_scratch、
+    项目在别处，不放行的话读项目文件在无头模式下被自动拒绝（denied_actions=read_file，回复为空）。"""
     from .agbatch import ALWAYS_DENY, write_scope_deny
     deny, allow = list(ALWAYS_DENY), []
     if kind in ("chat", "readonly"):
@@ -1000,6 +1002,7 @@ def _agy_settings(kind, cwd=None, commands=()):
         raise BackendError(f"agy 权限种类不认识：{kind}")
     if kind != "chat":
         allow += [f"command({c})" for c in dict.fromkeys(commands) if c]
+        allow += [f"read_file({Path(r).resolve()})" for r in dict.fromkeys(read) if r]
     return {"permissions": {"deny": deny, "ask": [], "allow": allow}}
 
 
@@ -1298,7 +1301,7 @@ def _agy_submit(ch, model, prompt, system, schema, agentic, max_tries, timeout):
             env = dict(ro_env(project), PYTHONDONTWRITEBYTECODE="1")
             before = _tree_snapshot(project)
             cmds = agy_commands(agentic, project) if sandbox == "project-read-only" else list(AGY_READ_COMMANDS)
-            settings = _agy_settings("readonly", commands=cmds)
+            settings = _agy_settings("readonly", commands=cmds, read=(project,))
             if sandbox == "project-read-only":
                 # qa_scratch 照旧可写、TMPDIR 指向它（pytest 的输出捕获和 tmp_path 要写）
                 sb_mode, sb_rw = "project-read-only", (str(cwd),)
@@ -1431,7 +1434,13 @@ def _agy_submit(ch, model, prompt, system, schema, agentic, max_tries, timeout):
         repo_mode = agentic.get("sandbox") == REPO_SANDBOX
         diff = _snapshot_diff(before, _tree_snapshot(project, git=repo_mode))
         if diff:
-            raise BackendError(f"agy（{'只读看代码' if repo_mode else '只读验收'}）改动了项目文件：{diff}")
+            # agy 整轮都在 Landlock 里跑，只读模式只放行状态根（project-read-only 再加 qa_scratch），
+            # 项目目录它写不了——这里比出来的改动来自沙箱外的进程（后台任务写 progress.log、人在合并代码等），
+            # 不归它，判失败只会误报。记下来给人看，不报错。
+            what = "只读看代码" if repo_mode else "只读验收"
+            log.warning("agy（%s）运行期间项目文件被沙箱外的进程改动（Landlock 下 agy 写不了项目）：%s", what, diff)
+            if LAST_USAGE.get("value") is not None:
+                LAST_USAGE["value"]["project_changed_outside"] = diff
     return result
 
 

@@ -3,15 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>会议室</title>
+<title data-i18n="app.title">会议室</title>
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
 <header id="topbar">
-  <a id="nav-list" href="#/">会议列表</a>
-  <a id="nav-new" href="#/new">开会</a>
+  <a id="nav-list" href="#/" data-i18n="nav.list">会议列表</a>
+  <a id="nav-new" href="#/new" data-i18n="nav.new">开会</a>
   <span id="me-name"></span>
   <span id="mode-badge"></span>
+  <span id="lang-switch" role="group" aria-label="语言" data-i18n-aria-label="lang.label"><span class="lang-btn" role="button" tabindex="0" data-lang="zh" lang="zh-CN">中文</span><span class="lang-sep" aria-hidden="true">|</span><span class="lang-btn" role="button" tabindex="0" data-lang="ja" lang="ja">日本語</span></span>
 </header>
 <div id="message" role="status" hidden></div>
 <main id="app"></main>

@@ -3,10 +3,9 @@ import { h, clear, showMessage, clearMessage, statusLabel, turnLine, formatTime 
 import { listRuns, getRun } from '../api.js';
 import { MEETING_WORKFLOW } from '../env.js';
 import { meetingTopic } from '../meeting_model.js';
+import { t } from '../i18n.js';
 
 const MAX_CONCURRENT = 4;
-const NO_TOPIC = '（没有记录议题）';
-const TOPIC_FAILED = '（读不了议题）';
 
 function topicOf(run) {
   const ctl = run && run._control;
@@ -14,7 +13,7 @@ function topicOf(run) {
   if (vars && typeof vars.topic === 'string' && vars.topic) return vars.topic;
   const inp = run && run.inputs;
   if (inp && typeof inp.topic === 'string' && inp.topic) return inp.topic;
-  return NO_TOPIC;
+  return t('list.noTopic');
 }
 
 // started 倒序（字符串比较，null 排最后）；相同时按记录名倒序，保证稳定
@@ -50,20 +49,19 @@ export function mount(container, ctx) {
   const inflight = new Set();
   let currentNames = new Set();
 
-  const body = h('div', { id: 'list-body' }, h('p', { id: 'list-loading' }, '加载中…'));
+  const body = h('div', { id: 'list-body' }, h('p', { id: 'list-loading' }, t('common.loading')));
   const header = h('div', { class: 'list-head' },
-    h('h1', { id: 'list-title' }, '会议列表'),
-    ctx.write ? h('a', { id: 'new-meeting', href: '#/new' }, '开会') : null);
+    h('h1', { id: 'list-title' }, t('nav.list')),
+    ctx.write ? h('a', { id: 'new-meeting', href: '#/new' }, t('nav.new')) : null);
   container.appendChild(header);
   container.appendChild(body);
 
   function rowEl(r) {
-    const t = turnLine(r.status, r.current, { me: ctx.me, write: ctx.write, error: r.error });
-    let turn = t;
-    if (r.status === 'waiting' && !r.current) turn = { state: 'waiting-other', text: '等待中…' };
+    let turn = turnLine(r.status, r.current, { me: ctx.me, write: ctx.write, error: r.error });
+    if (r.status === 'waiting' && !r.current) turn = { state: 'waiting-other', text: t('list.waiting') };
     const loading = !topicCache.has(r.name) && !topicFailed.has(r.name);
     const topicText = topicCache.has(r.name) ? topicCache.get(r.name)
-      : topicFailed.has(r.name) ? TOPIC_FAILED : '…';
+      : topicFailed.has(r.name) ? t('list.topicFailed') : '…';
     return h('li', {
       class: 'meeting-row',
       'data-name': r.name,
@@ -83,8 +81,8 @@ export function mount(container, ctx) {
   function render(rows) {
     clear(body);
     if (!rows.length) {
-      const empty = h('div', { id: 'list-empty' }, h('p', null, '还没有会议'));
-      if (ctx.write) empty.appendChild(h('p', null, '点上面的「开会」开一场'));
+      const empty = h('div', { id: 'list-empty' }, h('p', null, t('list.empty')));
+      if (ctx.write) empty.appendChild(h('p', null, t('list.emptyHint')));
       body.appendChild(empty);
       return;
     }
@@ -102,7 +100,7 @@ export function mount(container, ctx) {
         a.textContent = topicCache.get(name);
         li.removeAttribute('data-topic-loading');
       } else if (topicFailed.has(name)) {
-        a.textContent = TOPIC_FAILED;
+        a.textContent = t('list.topicFailed');
         li.removeAttribute('data-topic-loading');
       }
     }
@@ -151,7 +149,7 @@ export function mount(container, ctx) {
       runs = await listRuns();
     } catch (e) {
       if (!alive) return;
-      const text = e && e.message ? e.message : '连不上服务…';
+      const text = e && e.message ? e.message : t('common.unreachableEllipsis');
       errShown = text;
       showMessage('error', text);
       if (first) {

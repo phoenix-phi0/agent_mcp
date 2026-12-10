@@ -7,6 +7,10 @@ body { margin: 0; font-family: system-ui, "PingFang SC", "Microsoft YaHei", sans
 #me-name { margin-left: auto; color: #555; }
 #mode-badge { padding: 1px 10px; border-radius: 10px; font-size: 13px; background: #dff3e4; color: #1c6b34; }
 #mode-badge[data-mode="readonly"] { background: #eee; color: #666; }
+#lang-switch { display: inline-flex; align-items: center; gap: 2px; font-size: 13px; }
+#lang-switch .lang-sep { color: #bbc; padding: 0 2px; }
+#lang-switch .lang-btn { border: none; background: none; color: #2a5db0; padding: 2px 6px; border-radius: 4px; cursor: pointer; font: inherit; }
+#lang-switch .lang-btn[aria-pressed="true"] { background: #e3ecfb; font-weight: 600; color: #1f3f7a; cursor: default; }
 #message { margin: 12px 20px 0; padding: 8px 14px; border-radius: 6px; background: #eef2f7; white-space: pre-wrap; }
 #message[data-kind="error"] { background: #fde8e8; color: #9b1c1c; }
 #message[data-kind="ok"] { background: #e3f5e8; color: #1c6b34; }

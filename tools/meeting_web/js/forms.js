@@ -3,6 +3,7 @@
 import { h, clear, showMessage, clearMessage, stepVerb } from './ui.js';
 import { submitResult } from './api.js';
 import { lines } from './meeting_model.js';
+import { t } from './i18n.js';
 
 const FORM_NAMES = new Set(['发言', '追问', '主持判断', '会议结论']);
 const SPEECH_MAX = 3000;
@@ -63,7 +64,7 @@ export function createFormArea(container, opts) {
   }
 
   function errorText(e) {
-    let text = e && e.message ? e.message : '请求失败';
+    let text = e && e.message ? e.message : t('common.requestFailed');
     if (e && Array.isArray(e.errors) && e.errors.length) {
       text += e.errors.map((x) => `（${x && x.path !== undefined ? x.path : ''}：${x && x.message !== undefined ? x.message : ''}）`).join('');
     }
@@ -84,7 +85,7 @@ export function createFormArea(container, opts) {
     if (ok) {
       submittedSteps.add(inst.step);
       if (alive) {
-        showMessage('ok', '已交上去，会议接着进行');
+        showMessage('ok', t('form.sent'));
         if (current === inst) emptyArea();
         if (typeof onSent === 'function') {
           try { onSent(); } catch (e) { /* ignore */ }
@@ -128,10 +129,10 @@ export function createFormArea(container, opts) {
   // 发言 / 追问回答：聊天输入框。上面一排小开关（认可、点名），点了名才出现问题框
   function buildSpeech(meeting, p) {
     const isReply = p.name === '追问';
-    const button = h('button', { id: 'speech-submit', type: 'submit', class: 'send' }, '发送');
+    const button = h('button', { id: 'speech-submit', type: 'submit', class: 'send' }, t('form.send'));
     const text = h('textarea', {
       id: 'speech-text', name: 'speech', rows: 2, maxlength: String(SPEECH_MAX), required: true,
-      placeholder: isReply ? '回答他的追问…' : '说点什么…',
+      placeholder: isReply ? t('form.replyPh') : t('form.speechPh'),
     });
     autoGrow(enterToSend(text, button));
     const agree = h('input', { id: 'speech-agree', type: 'checkbox', name: 'agree' });
@@ -144,10 +145,10 @@ export function createFormArea(container, opts) {
         if (a !== me && !names.includes(a)) names.push(a);
       }
       ask = h('select', { id: 'speech-ask', name: 'ask' },
-        h('option', { value: '' }, '不点名'),
+        h('option', { value: '' }, t('form.noAsk')),
         names.map((n) => h('option', { value: n }, n)));
       question = h('textarea', {
-        id: 'speech-question', name: 'question', rows: 1, maxlength: String(QUESTION_MAX), placeholder: '要问他的问题',
+        id: 'speech-question', name: 'question', rows: 1, maxlength: String(QUESTION_MAX), placeholder: t('form.questionPh'),
       });
       autoGrow(enterToSend(question, button));
       questionRow = h('div', { class: 'composer-question', hidden: true },
@@ -155,7 +156,7 @@ export function createFormArea(container, opts) {
       ask.addEventListener('change', () => {
         questionRow.hidden = !ask.value;
         if (ask.value) {
-          question.placeholder = `要问 ${ask.value} 的问题`;
+          question.placeholder = t('form.questionPhWho', { who: ask.value });
           question.focus();
         } else {
           question.value = ''; // 收起来的问题框里不留字：否则交的时候报「没点名问谁」，人却看不见那段字
@@ -165,31 +166,31 @@ export function createFormArea(container, opts) {
     const inst = { step: p.step, pendingName: p.name, button, submitting: false };
     const collect = () => {
       const speech = text.value.trim();
-      if (!speech) return { error: '请写发言内容' };
-      if (charLen(speech) > SPEECH_MAX) return { error: '发言最多 3000 字' };
+      if (!speech) return { error: t('form.errSpeech') };
+      if (charLen(speech) > SPEECH_MAX) return { error: t('form.errSpeechMax', { max: SPEECH_MAX }) };
       let askVal = '';
       let q = '';
       if (!isReply) {
         askVal = ask.value;
         q = question.value.trim();
-        if (askVal && !q) return { error: '点名了就要写问题' };
-        if (!askVal && q) return { error: '没点名问谁，问题不会被问：请选一位，或清空问题' };
+        if (askVal && !q) return { error: t('form.errAskNoQ') };
+        if (!askVal && q) return { error: t('form.errQNoAsk') };
       }
       return { result: { speech, agree: !!agree.checked, ask: askVal, question: q } };
     };
     const tools = h('div', { class: 'composer-tools' },
-      h('span', { class: 'chip chip-check' }, agree, h('label', { for: 'speech-agree' }, '认可现在的方向')),
+      h('span', { class: 'chip chip-check' }, agree, h('label', { for: 'speech-agree' }, t('form.agree'))),
       isReply ? null : h('span', { class: 'chip chip-select' },
-        h('label', { for: 'speech-ask' }, '点名'), ask));
+        h('label', { for: 'speech-ask' }, t('form.askLabel')), ask));
     const form = h('form', {
       id: 'speech-form', class: 'composer-form', novalidate: true, 'data-step': p.step, 'data-kind': isReply ? 'reply' : 'speech',
       onsubmit: makeHandler(inst, collect),
     },
-    h('label', { for: 'speech-text', class: 'sr-only' }, isReply ? '你的回答' : '你的发言'),
+    h('label', { for: 'speech-text', class: 'sr-only' }, isReply ? t('form.yourReply') : t('form.yourSpeech')),
     tools,
     questionRow,
     h('div', { class: 'composer-row' }, text, button),
-    h('p', { class: 'composer-hint' }, 'Enter 发送，Shift+Enter 换行'));
+    h('p', { class: 'composer-hint' }, t('form.hint')));
     inst.form = form;
     return inst;
   }
@@ -197,28 +198,28 @@ export function createFormArea(container, opts) {
   function buildCheck(meeting, p) {
     const yes = h('input', { id: 'check-done-yes', type: 'radio', name: 'done', value: '是' });
     const no = h('input', { id: 'check-done-no', type: 'radio', name: 'done', value: '否' });
-    const dis = h('textarea', { id: 'check-disagreements', name: 'disagreements', rows: 2, placeholder: '每行一条，没有就空着' });
-    const summary = h('textarea', { id: 'check-summary', name: 'summary', rows: 2, required: true, placeholder: '一两句话' });
+    const dis = h('textarea', { id: 'check-disagreements', name: 'disagreements', rows: 2, placeholder: t('form.disPh') });
+    const summary = h('textarea', { id: 'check-summary', name: 'summary', rows: 2, required: true, placeholder: t('form.summaryPh') });
     autoGrow(dis);
     autoGrow(summary);
-    const button = h('button', { id: 'check-submit', type: 'submit', class: 'send' }, '提交判断');
+    const button = h('button', { id: 'check-submit', type: 'submit', class: 'send' }, t('form.checkSubmit'));
     const inst = { step: p.step, pendingName: p.name, button, submitting: false };
     const collect = () => {
       const done = yes.checked ? '是' : no.checked ? '否' : '';
-      if (!done) return { error: '请选择能不能出结论' };
+      if (!done) return { error: t('form.errDone') };
       const s = summary.value.trim();
-      if (!s) return { error: '请写这一轮讨论到哪了' };
+      if (!s) return { error: t('form.errCheckSummary') };
       return { result: { done, disagreements: lines(dis.value), summary: s } };
     };
     inst.form = h('form', {
       id: 'check-form', class: 'panel-form', novalidate: true, 'data-step': p.step, onsubmit: makeHandler(inst, collect),
     },
-    h('div', { class: 'form-field form-radios', role: 'radiogroup', 'aria-label': '能不能出结论？' },
-      h('span', { class: 'form-legend' }, '能不能出结论？'),
-      h('span', { class: 'seg' }, yes, h('label', { for: 'check-done-yes' }, '可以出结论')),
-      h('span', { class: 'seg' }, no, h('label', { for: 'check-done-no' }, '还要再议一轮'))),
-    field('check-disagreements', '还没解决的分歧，每行一条', dis),
-    field('check-summary', '这一轮讨论到哪了', summary),
+    h('div', { class: 'form-field form-radios', role: 'radiogroup', 'aria-label': t('form.canConclude') },
+      h('span', { class: 'form-legend' }, t('form.canConclude')),
+      h('span', { class: 'seg' }, yes, h('label', { for: 'check-done-yes' }, t('form.yes'))),
+      h('span', { class: 'seg' }, no, h('label', { for: 'check-done-no' }, t('form.no')))),
+    field('check-disagreements', t('form.disLabel'), dis),
+    field('check-summary', t('form.checkSummaryLabel'), summary),
     h('p', { class: 'panel-actions' }, button));
     return inst;
   }
@@ -230,32 +231,32 @@ export function createFormArea(container, opts) {
     const todoList = h('div', { id: 'todo-list' });
     const summary = h('textarea', { id: 'decision-summary', name: 'summary', rows: 1, required: true });
     [decision, reasons, dissent, summary].forEach(autoGrow);
-    const button = h('button', { id: 'decision-submit', type: 'submit', class: 'send' }, '提交结论');
+    const button = h('button', { id: 'decision-submit', type: 'submit', class: 'send' }, t('form.decisionSubmit'));
     const inst = { step: p.step, pendingName: p.name, button, submitting: false };
 
     function addRow() {
       const row = h('div', { class: 'todo-row' });
-      row.appendChild(h('input', { class: 'todo-who', type: 'text', 'aria-label': '谁', placeholder: '谁' }));
-      row.appendChild(h('input', { class: 'todo-what', type: 'text', 'aria-label': '做什么', placeholder: '做什么' }));
-      row.appendChild(h('button', { class: 'todo-remove', type: 'button', onclick: () => row.remove() }, '删除'));
+      row.appendChild(h('input', { class: 'todo-who', type: 'text', 'aria-label': t('form.who'), placeholder: t('form.who') }));
+      row.appendChild(h('input', { class: 'todo-what', type: 'text', 'aria-label': t('form.what'), placeholder: t('form.what') }));
+      row.appendChild(h('button', { class: 'todo-remove', type: 'button', onclick: () => row.remove() }, t('form.todoRemove')));
       todoList.appendChild(row);
     }
-    const addBtn = h('button', { id: 'todo-add', type: 'button', class: 'ghost' }, '+ 加一条待办');
+    const addBtn = h('button', { id: 'todo-add', type: 'button', class: 'ghost' }, t('form.todoAdd'));
     addBtn.addEventListener('click', addRow);
 
     const collect = () => {
       const d = decision.value.trim();
-      if (!d) return { error: '请写结论' };
+      if (!d) return { error: t('form.errDecision') };
       const rs = lines(reasons.value);
-      if (!rs.length) return { error: '至少写一条理由' };
+      if (!rs.length) return { error: t('form.errReasons') };
       const s = summary.value.trim();
-      if (!s) return { error: '请写一句话总结' };
+      if (!s) return { error: t('form.errSummary') };
       const todo = [];
       for (const row of todoList.querySelectorAll('.todo-row')) {
         const who = row.querySelector('.todo-who').value.trim();
         const what = row.querySelector('.todo-what').value.trim();
         if (!who && !what) continue;
-        if (!who || !what) return { error: '待办要同时写谁和做什么' };
+        if (!who || !what) return { error: t('form.errTodo') };
         todo.push({ who, what });
       }
       return { result: { decision: d, reasons: rs, dissent: lines(dissent.value), todo, summary: s } };
@@ -263,11 +264,11 @@ export function createFormArea(container, opts) {
     inst.form = h('form', {
       id: 'decision-form', class: 'panel-form', novalidate: true, 'data-step': p.step, onsubmit: makeHandler(inst, collect),
     },
-    field('decision-text', '定下来的结论', decision),
-    field('decision-reasons', '理由，每行一条', reasons),
-    field('decision-dissent', '保留意见，每行一条（可不写）', dissent),
-    h('div', { class: 'form-field' }, h('span', { class: 'form-legend' }, '待办（可不写）'), todoList, h('p', null, addBtn)),
-    field('decision-summary', '一句话总结', summary),
+    field('decision-text', t('form.decisionLabel'), decision),
+    field('decision-reasons', t('form.reasonsLabel'), reasons),
+    field('decision-dissent', t('form.dissentLabel'), dissent),
+    h('div', { class: 'form-field' }, h('span', { class: 'form-legend' }, t('form.todoLabel')), todoList, h('p', null, addBtn)),
+    field('decision-summary', t('form.summaryLabel'), summary),
     h('p', { class: 'panel-actions' }, button));
     return inst;
   }
@@ -280,20 +281,20 @@ export function createFormArea(container, opts) {
     const task = p.task === undefined || p.task === null ? '' : String(p.task);
     clear(container);
     // 「轮到你」在 #status-line 里已经显示了；这里给读屏留一份
-    container.appendChild(h('div', { class: 'form-banner sr-only' }, `轮到你（${me}）${stepVerb(p.name)}`));
+    container.appendChild(h('div', { class: 'form-banner sr-only' }, t('turn.waitingMe', { role: me, verb: stepVerb(p.name) })));
     if (p.name === '追问') {
       container.appendChild(h('div', { class: 'form-task form-quote' }, task));
     }
     const extras = [];
     if (p.name !== '追问' && task) {
       extras.push(h('details', { class: 'form-details' },
-        h('summary', null, '议题和要求'),
+        h('summary', null, t('form.task')),
         h('div', { class: 'form-task' }, task)));
     }
     const material = materialOf(meeting, p);
     if (material) {
       extras.push(h('details', { class: 'form-details', id: 'form-material' },
-        h('summary', null, '会议材料'),
+        h('summary', null, t('form.material')),
         h('pre', { class: 'form-material-text' }, material)));
     }
     if (extras.length) container.appendChild(h('div', { class: 'form-extras' }, extras));

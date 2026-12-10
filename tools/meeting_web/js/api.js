@@ -1,3 +1,5 @@
+import { t } from './i18n.js';
+
 export class ApiError extends Error {
   constructor(message, status = 0, errors = []) {
     super(message);
@@ -12,7 +14,7 @@ async function request(path, init) {
   try {
     resp = await window.fetch('../api/' + path, init);
   } catch (e) {
-    throw new ApiError('连不上服务：' + (e && e.message ? e.message : String(e)), 0, []);
+    throw new ApiError(t('api.unreachable', { msg: e && e.message ? e.message : String(e) }), 0, []);
   }
   let data = null;
   try {
@@ -22,11 +24,11 @@ async function request(path, init) {
   }
   if (!resp.ok) {
     const msg = data && typeof data === 'object' && typeof data.error === 'string' && data.error
-      ? data.error : `请求失败（HTTP ${resp.status}）`;
+      ? data.error : t('api.httpFail', { status: resp.status });
     const errors = data && Array.isArray(data.errors) ? data.errors : [];
     throw new ApiError(msg, resp.status, errors);
   }
-  if (data === null) throw new ApiError(`请求失败（HTTP ${resp.status}）`, resp.status, []);
+  if (data === null) throw new ApiError(t('api.httpFail', { status: resp.status }), resp.status, []);
   return data;
 }
 

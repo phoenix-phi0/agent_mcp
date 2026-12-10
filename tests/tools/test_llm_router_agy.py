@@ -300,13 +300,16 @@ def test_readonly(fake, proj):
     check("write_file(*)" in perm["deny"] and not any(x.startswith("write_file(") for x in perm["allow"]),
           "deny write_file(*)（实测会盖掉 allow，临时目录靠 TMPDIR 由测试进程写）")
     check(f"command({proj.resolve()}/.venv/bin/python)" in perm["allow"], "允许跑测试（项目 .venv 的 python）")
+    check(f"read_file({proj.resolve()})" in perm["allow"],
+          "允许读项目目录（cwd 是 qa_scratch，不放行时 agy 读项目文件在无头模式被自动拒绝、回复为空）")
     check(f"项目目录（只读）：{proj}" in c["stdin"], "提示词写明项目目录只读")
     fake.plan([{"structured_output": {"decide": "通过", "overview": "看过了"}, "touch": str(proj / "evil.py")}])
     r = L.submit_call("验收", None, "cli:agy/gemini-4-neon", SCHEMA, agentic=ag)
     c = fake.calls()[0]
     check(c.get("touch", "").startswith("denied") and not (proj / "evil.py").exists() and r["summary"] == "看过了",
           f"只读验收时 agy 写项目文件被 Landlock 拒（项目里没有 evil.py）：{c.get('touch')}")
-    # 快照比对仍保留（Landlock 之外的核对，如经本机服务代写）：模拟运行期间项目被别人改了
+    # 快照比对仍保留但只记录：Landlock 下 agy 写不了项目，运行期间的改动来自沙箱外（后台任务写 progress.log 等），
+    # 判失败只会误报（实际出过：colab 后台轮询改了 progress.log，验收步被判「改动了项目文件」）
     real_snap = L._tree_snapshot
     calls_n = {"n": 0}
 
@@ -319,10 +322,13 @@ def test_readonly(fake, proj):
     L._tree_snapshot = fake_snap
     try:
         fake.plan([{"structured_output": {"decide": "通过", "overview": "看过了"}}])
-        e = raises(L.submit_call, "验收", None, "cli:agy/gemini-4-neon", SCHEMA, agentic=ag)
+        r = L.submit_call("验收", None, "cli:agy/gemini-4-neon", SCHEMA, agentic=ag)
+        usage = (L.LAST_USAGE.get("value") or {})
     finally:
         L._tree_snapshot = real_snap
-    check(e is not None and "改动了项目文件" in e and "evil.py" in e, f"项目被改（快照比对）：报错：{e}")
+    changed = usage.get("project_changed_outside") or {}
+    check(r["summary"] == "看过了" and "evil.py" in json.dumps(changed, ensure_ascii=False),
+          f"项目在运行期间被沙箱外改动：不判失败，结果照交，改动记进用量的 project_changed_outside：{changed}")
 
 
 def test_cards():

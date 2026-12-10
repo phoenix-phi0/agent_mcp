@@ -175,7 +175,7 @@ def _config_args(wc, body):
     args = {k: body[k] for k in _CONFIG_KEYS if body.get(k) is not None}
     for key in ("models", "roles"):
         if key in args and not isinstance(args[key], dict):
-            raise wc.ControlError(f"{key} 要是对象（角色 → 模型 / 卡）")
+            raise wc.ControlError(f"{key} 要是对象（角色名或节点名 → 模型 / 卡）")
     for key in ("confirm_before", "confirm_after"):
         if key in args and not isinstance(args[key], list):
             raise wc.ControlError(f"{key} 要是列表")
@@ -325,6 +325,8 @@ def read_control(path):
     worker = c.get("worker")
     return {"mode": c.get("mode"), "stop_roles": c.get("stop_roles") or [], "models": c.get("models") or {},
             "roles": c.get("roles") or {}, "history": (c.get("history") or [])[-30:],
+            # 每个覆盖键按节点（node）还是按角色（role）；老控制文件没有，页面按「像卡名就是角色」推
+            "override_by": c.get("override_by") or {},
             "confirm_before": c.get("confirm_before") or [],
             "confirm_after": c.get("confirm_after") or [], "max_attempts": c.get("max_attempts"),
             "notes": {step: rows[-10:] for step, rows in (c.get("notes") or {}).items()},

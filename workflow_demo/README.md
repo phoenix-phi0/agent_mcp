@@ -13,6 +13,7 @@
 - 只跑过一次的实验入口在 `experiments/`（Fable 架构对比、多项目试跑、早期的按成本分配等），留作对照，不再维护。
   工作目录仍是 `workflow_demo`，里面的 `编排执行 x.wf` 照常按这里找流程。
 - 角色卡在 `agents/`，按用途分类，目录见 `agents/CATALOG.md`。卡的 `agent.json` 里有 `category`，`agents` 工具和查看器的换卡下拉按它分组。
+- 换卡 / 换模型（`start` / `configure` 的 `roles` / `models`）：键写角色卡名就是按角色（这个角色的所有节点都换），写流程里的节点名就是按节点（只换这个名字的节点，遍历里同名节点每次都换），如 `roles={"验收": "ACCEPTOR_SENIOR", "ENGINEER": "ENGINEER_LITE"}`、`models={"收尾": "cli:claude/haiku"}`。优先级：当次 `execute` 指定 > 分配清单单项 > 按节点 > 按角色 > 流程原值；节点名和角色名同名时按节点并返回 `warnings`；键既不是卡名也不是节点名直接报错并列出可用节点。`configure` 只影响还没跑的节点，改动记进控制文件 history。`status` 的 `overrides` 标明每条是按节点还是按角色，每步的 `override` 写实际用的卡、模型和来源。离线测试 `tests/tools/test_wf_node_override.py`。
 - 格式在 `formats/`。
 - 机械步骤（不调模型）：节点里写 `指令 命令名 键=值 …`，由内置的机器人（ROBOT）跑命令表里流程能用的命令，不建卡。见 `agents/CATALOG.md` 末尾。
 - 人工确认：节点里写 `确认 之后`（跑完停下，人 approve 往下走、reject 带意见重做这一步）、`确认 之前`（开始前停下等 execute）或 `确认 前后`。

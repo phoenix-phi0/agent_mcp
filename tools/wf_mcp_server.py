@@ -321,7 +321,10 @@ def build_server(host, port, base, write, key, token, root=None, workdirs=None):
               vars: dict[str, str] = None, who: str = None) -> dict:
         """启动流程并立即返回状态。key 为访问密钥；workdir 为白名单工作目录，entry 为其中已有的 .zs 文件名。
         mode 为 step 或 auto；stop_roles/confirm_before 为开始前确认规则（同一设置），confirm_after 为结束后确认规则；
-        max_attempts 为尝试上限，models/roles 为按角色名指定的模型/角色卡覆盖。推进使用 wait=False。
+        max_attempts 为尝试上限，models/roles 为模型/角色卡覆盖：键写角色卡名（按角色，该角色所有节点都换）
+        或流程里的节点名（按节点，只换这个名字的节点，循环里每次都换；节点名不存在报错并列出可用节点），
+        如 roles={"验收": "ACCEPTOR_SENIOR"}、models={"ENGINEER": "cli:goose/glm-5.3"}；
+        优先级 execute 指定 > 分配清单单项 > 按节点 > 按角色 > 流程原值。推进使用 wait=False。
         vars 为入口参数（入口脚本「# 参数：」声明的，如 meeting.zs 的 topic、attendees）。
         who 可选：这次操作算谁（自报的名字，不核对，记作 workflow_ctl~名字；一个对话里扮演不同的人时用）。
         """
@@ -434,7 +437,8 @@ def build_server(host, port, base, write, key, token, root=None, workdirs=None):
                   max_attempts: int = None, models: dict[str, str] = None,
                   roles: dict[str, str] = None, who: str = None) -> dict:
         """配置 run 的后续步骤并返回状态。stop_roles/confirm_before 为开始前规则，confirm_after 为结束后规则，
-        max_attempts 为尝试上限，models/roles 为角色的模型和角色卡覆盖；None 保持设置，空列表或字典清空。
+        max_attempts 为尝试上限，models/roles 为模型和角色卡覆盖，键是角色卡名（按角色）或节点名（按节点，只换该名字的节点）；
+        None 保持设置，空列表或字典清空；只影响还没跑的节点。节点名和角色名同名时按节点，返回 warnings 提示。
         who 可选：这次操作算谁（自报的名字，不核对，记作 workflow_ctl~名字；一个对话里扮演不同的人时用）。
         """
         path = resolve_run(run, cfg)

@@ -5,30 +5,24 @@ import { getRun } from '../api.js';
 import { meetingCapable, buildMeeting } from '../meeting_model.js';
 import { createFormArea } from '../forms.js';
 import { createHandoff } from '../handoff.js';
+import { t } from '../i18n.js';
 
-const PENDING_TEXT = {
-  speech: { running: '正在发言…', waiting: '等待发言…' },
-  reply: { running: '正在回答追问…', waiting: '等待回答…' },
-  check: { running: '正在判断…', waiting: '等待判断…' },
-  decision: { running: '正在写结论…', waiting: '等待写结论…' },
-};
 const NEAR_BOTTOM = 80; // 离底部这么近就算「在看最新的」，新消息来了自动滚下去
 const AVATAR_TONES = 6;
 
 function pendingText(kind, state) {
-  if (state === 'error') return '这一步出错了';
-  const t = PENDING_TEXT[kind];
-  return state === 'running' ? t.running : t.waiting;
+  if (state === 'error') return t('room.pending.error');
+  return t(`room.pending.${kind}.${state === 'running' ? 'running' : 'waiting'}`);
 }
 
 function pendingEl(kind, state) {
   return h('p', { class: 'turn-pending', 'data-state': state }, pendingText(kind, state));
 }
 
-function replyToText(t) {
-  if (!t.askedBy) return '回答追问';
-  if (t.question) return `回答 ${t.askedBy} 的追问：${t.question}`;
-  return `回答 ${t.askedBy} 的追问`;
+function replyToText(x) {
+  if (!x.askedBy) return t('room.replyTo');
+  if (x.question) return t('room.replyToWhoQ', { who: x.askedBy, q: x.question });
+  return t('room.replyToWho', { who: x.askedBy });
 }
 
 // 头像上的缩写：REVIEWER_GPT → RG，ARCHITECT → AR，中文名取第一个字
@@ -52,29 +46,29 @@ function avatarEl(role, me) {
   }, initials(role));
 }
 
-function turnEl(t, me) {
-  const mine = !!me && t.role === me;
-  const meta = [h('span', { class: 'turn-who' }, t.role)];
-  if (mine) meta.push(h('span', { class: 'turn-you' }, '（你）'));
+function turnEl(tn, me) {
+  const mine = !!me && tn.role === me;
+  const meta = [h('span', { class: 'turn-who' }, tn.role)];
+  if (mine) meta.push(h('span', { class: 'turn-you' }, t('room.you')));
   const bodyKids = [];
-  if (t.kind === 'reply') bodyKids.push(h('div', { class: 'turn-reply-to' }, replyToText(t)));
-  if (t.state === 'ok' && t.result) {
-    const r = t.result;
-    meta.push(h('span', { class: 'turn-agree', 'data-agree': r.agree ? 'true' : 'false' }, r.agree ? '认可' : '不认可'));
+  if (tn.kind === 'reply') bodyKids.push(h('div', { class: 'turn-reply-to' }, replyToText(tn)));
+  if (tn.state === 'ok' && tn.result) {
+    const r = tn.result;
+    meta.push(h('span', { class: 'turn-agree', 'data-agree': r.agree ? 'true' : 'false' }, r.agree ? t('room.agree') : t('room.disagree')));
     bodyKids.push(h('div', { class: 'turn-text' }, r.speech === undefined || r.speech === null ? '' : String(r.speech)));
-    if (r.ask) bodyKids.push(h('div', { class: 'turn-ask', 'data-ask': r.ask }, `点名 ${r.ask}：${r.question || ''}`));
+    if (r.ask) bodyKids.push(h('div', { class: 'turn-ask', 'data-ask': r.ask }, t('room.ask', { who: r.ask, q: r.question || '' })));
   } else {
-    bodyKids.push(pendingEl(t.kind === 'reply' ? 'reply' : 'speech', t.state));
+    bodyKids.push(pendingEl(tn.kind === 'reply' ? 'reply' : 'speech', tn.state));
   }
   return h('div', {
     class: 'turn',
-    'data-kind': t.kind,
-    'data-step': t.step,
-    'data-role': t.role,
-    'data-state': t.state,
+    'data-kind': tn.kind,
+    'data-step': tn.step,
+    'data-role': tn.role,
+    'data-state': tn.state,
     'data-me': mine ? 'true' : null,
   },
-  avatarEl(t.role, me),
+  avatarEl(tn.role, me),
   h('div', { class: 'turn-body' }, h('div', { class: 'turn-meta' }, meta), bodyKids));
 }
 
@@ -84,16 +78,16 @@ function listOf(v) {
 
 function checkEl(c, roundIndex) {
   const kids = [h('div', { class: 'check-head' },
-    h('span', { class: 'check-label' }, '主持判断'),
+    h('span', { class: 'check-label' }, t('room.check')),
     h('span', { class: 'check-who' }, c.role))];
   if (c.state === 'ok' && c.result) {
     const r = c.result;
     const yes = r.done === '是';
-    kids[0].appendChild(h('span', { class: 'check-done', 'data-done': yes ? '是' : '否' }, yes ? '可以出结论' : '还要再议'));
+    kids[0].appendChild(h('span', { class: 'check-done', 'data-done': yes ? '是' : '否' }, yes ? t('room.checkYes') : t('room.checkNo')));
     kids.push(h('div', { class: 'check-summary' }, r.summary === undefined || r.summary === null ? '' : String(r.summary)));
     const ds = listOf(r.disagreements);
     if (ds.length) kids.push(h('ul', { class: 'check-disagreements' }, ds.map((d) => h('li', null, String(d)))));
-    else kids.push(h('p', { class: 'check-none' }, '没有分歧了'));
+    else kids.push(h('p', { class: 'check-none' }, t('room.noDisagreement')));
   } else {
     kids.push(pendingEl('check', c.state));
   }
@@ -101,26 +95,26 @@ function checkEl(c, roundIndex) {
 }
 
 function decisionEl(d) {
-  const kids = [h('h2', { class: 'decision-title' }, '结论')];
+  const kids = [h('h2', { class: 'decision-title' }, t('room.decision'))];
   if (d.state === 'ok' && d.result) {
     const r = d.result;
     const reasons = listOf(r.reasons);
     const dissent = listOf(r.dissent);
     const todo = listOf(r.todo);
     kids.push(h('p', { class: 'decision-text' }, r.decision === undefined || r.decision === null ? '' : String(r.decision)));
-    kids.push(h('h3', null, '理由'));
+    kids.push(h('h3', null, t('room.reasons')));
     kids.push(h('ul', { class: 'decision-reasons' }, reasons.map((x) => h('li', null, String(x)))));
-    kids.push(h('h3', null, '保留意见'));
+    kids.push(h('h3', null, t('room.dissent')));
     if (dissent.length) kids.push(h('ul', { class: 'decision-dissent' }, dissent.map((x) => h('li', null, String(x)))));
-    else kids.push(h('p', { class: 'decision-dissent decision-none' }, '没有保留意见'));
-    kids.push(h('h3', null, '待办'));
+    else kids.push(h('p', { class: 'decision-dissent decision-none' }, t('room.noDissent')));
+    kids.push(h('h3', null, t('room.todo')));
     if (todo.length) {
       kids.push(h('ul', { class: 'decision-todo' }, todo.map((x) => h('li', null,
         h('span', { class: 'todo-who' }, x && x.who !== undefined && x.who !== null ? String(x.who) : ''),
         '：',
         h('span', { class: 'todo-what' }, x && x.what !== undefined && x.what !== null ? String(x.what) : '')))));
     } else {
-      kids.push(h('p', { class: 'todo-none' }, '没有待办'));
+      kids.push(h('p', { class: 'todo-none' }, t('room.noTodo')));
     }
     kids.push(h('p', { class: 'decision-summary' }, r.summary === undefined || r.summary === null ? '' : String(r.summary)));
   } else {
@@ -155,8 +149,8 @@ export function mount(container, ctx) {
   let seenCount = -1; // 上次画的时候已出结果的条目数（-1 = 还没画过）
   let forceScroll = false; // 我刚交了东西：下次画完滚到底
 
-  const back = h('a', { id: 'back-to-list', href: '#/' }, '← 会议列表');
-  const loading = h('p', { id: 'room-loading' }, '加载中…');
+  const back = h('a', { id: 'back-to-list', href: '#/' }, t('room.back'));
+  const loading = h('p', { id: 'room-loading' }, t('common.loading'));
   const body = h('div', { id: 'room-body' }, loading);
   container.appendChild(back);
   container.appendChild(body);
@@ -209,19 +203,19 @@ export function mount(container, ctx) {
       id: 'new-msg', role: 'button', tabindex: '0', hidden: true,
       onclick: () => toBottom(),
       onkeydown: (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); toBottom(); } },
-    }, '有新消息 ↓');
+    }, t('room.newMsg'));
     view.top = h('header', { id: 'room-head' },
       h('div', { class: 'head-row' },
         view.title,
         view.status,
-        h('a', { id: 'room-viewer-link', href: '../#run=' + encodeURIComponent(name), target: '_blank' }, '查看器')),
+        h('a', { id: 'room-viewer-link', href: '../#run=' + encodeURIComponent(name), target: '_blank' }, t('common.viewer'))),
       h('div', { class: 'head-meta' },
-        h('span', { class: 'head-label' }, '参会'), view.attendees,
-        h('span', { class: 'head-label' }, '主持'), view.moderator),
-      h('details', { id: 'room-info' }, h('summary', null, '背景'), view.background));
+        h('span', { class: 'head-label' }, t('room.attendees')), view.attendees,
+        h('span', { class: 'head-label' }, t('room.moderator')), view.moderator),
+      h('details', { id: 'room-info' }, h('summary', null, t('room.background')), view.background));
     view.tail = h('div', { id: 'room-tail' });
     // 「交给流程」是结论的可选后续：跟在结论卡片下面，默认只是一个小链接，不放进底部输入区
-    view.mid = h('section', { id: 'room-main', 'aria-label': '会议记录' }, view.minutes, view.tail, view.handoffArea, view.newMsg);
+    view.mid = h('section', { id: 'room-main', 'aria-label': t('room.minutes') }, view.minutes, view.tail, view.handoffArea, view.newMsg);
     view.mid.addEventListener('scroll', () => { if (nearBottom()) view.newMsg.hidden = true; });
     view.composer = h('footer', { id: 'composer' }, view.line, view.formArea);
     body.appendChild(view.top);
@@ -259,14 +253,14 @@ export function mount(container, ctx) {
     const anyOk = m.rounds.some((r) => r.turns.some((t) => t.state === 'ok'));
     if (view.empty) { view.empty.remove(); view.empty = null; }
     if (!anyOk) {
-      view.empty = h('p', { id: 'minutes-empty' }, '还没有人发言');
+      view.empty = h('p', { id: 'minutes-empty' }, t('room.noSpeech'));
       view.mid.insertBefore(view.empty, view.minutes);
     }
 
     clear(view.minutes);
     for (const r of m.rounds) {
-      const kids = [h('h2', { class: 'round-title' }, `第 ${r.index} 轮`)];
-      for (const t of r.turns) kids.push(turnEl(t, ctx.me));
+      const kids = [h('h2', { class: 'round-title' }, t('room.round', { n: r.index }))];
+      for (const tn of r.turns) kids.push(turnEl(tn, ctx.me));
       if (r.check) kids.push(checkEl(r.check, r.index));
       view.minutes.appendChild(h('section', { class: 'round', 'data-round': r.index }, kids));
     }
@@ -289,13 +283,13 @@ export function mount(container, ctx) {
 
   function apply(res) {
     if (res.err) {
-      const text = res.err && res.err.message ? res.err.message : '连不上服务';
+      const text = res.err && res.err.message ? res.err.message : t('common.unreachable');
       if (!view) {
         showFatal(text);
         showMessage('error', text);
         stopped = true;
       } else {
-        errShown = '刷新失败：' + text;
+        errShown = t('room.refreshFailed', { msg: text });
         showMessage('error', errShown);
       }
       return;
@@ -304,7 +298,7 @@ export function mount(container, ctx) {
     const run = res.run;
     // 流程脚本里有会议步骤、只是还没开到会：先按「会议以外的步骤」显示，接着刷新；脚本里根本没有会议步骤才算不是会议
     if (!meetingCapable(run)) {
-      showFatal('这不是一场会议');
+      showFatal(t('room.notMeeting'));
       stopped = true;
       return;
     }

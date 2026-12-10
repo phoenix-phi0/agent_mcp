@@ -226,6 +226,7 @@ run 编排改代码验收 $PY tests/tools/test_wf_code_accept.py
 run 编排提交 $PY tests/tools/test_wf_commit.py
 run 编排人工确认 $PY tests/tools/test_wf_confirm.py
 run 编排块内跳转 $PY tests/tools/test_wf_block_jump.py
+run 按节点换卡   $PY tests/tools/test_wf_node_override.py
 run 编排参考资料取字段 $PY tests/tools/test_wf_pick.py
 run 编排Platform卡 $PY tests/tools/test_wf_platform.py
 run 整项目流程   $PY tests/tools/test_wf_project.py
@@ -251,6 +252,7 @@ run 前端检查指令 $PY tests/tools/test_fe_tools.py
 run 前端检查流程 $PY tests/tools/test_wf_fe_check.py
 run 查看器运行配置 $PY tests/tools/test_trace_config.py
 run 查看器启动运行 $PY tests/tools/test_trace_start.py
+run 查看器日语界面 $PY tests/tools/test_trace_i18n.py
 run 流程管理MCP $PY tests/tools/test_wf_mcp.py
 run DSL规划读码 $PY tests/tools/test_dslagent_planread.py
 run DSL测试环境 $PY tests/tools/test_dslagent_testenv.py
