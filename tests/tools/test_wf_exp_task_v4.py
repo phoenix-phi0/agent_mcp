@@ -207,7 +207,7 @@ def run():
         r = rows(d)
         check(len(r) == 1 and r[0]['status'] == '完成' and r[0]['prereg_sha256'], '(b) 整体验收过、收尾写了实验总表')
 
-        # c + e：同意却不写 cost_cap_cny → 格式不收、仍停在花钱确认；人不同意 → 不调 confirm / submit，直接收尾
+        # c + e：同意但上限超 1000 元 → 格式不收、仍停在花钱确认；人不同意 → 不调 confirm / submit，直接收尾
         state = use_table(tmp / 'c')
         demo, d = setup(tmp / 'c')
         remote_done(state)
@@ -215,13 +215,14 @@ def run():
         s = v3.go(start(demo, c), c)
         check(s['status'] == 'waiting' and s['pending'].get('name') == '花钱确认', '(c) 停在花钱确认')
         try:
-            s2 = submit(s, {'decide': '同意', 'note': '没写上限'}, c)
+            # 上限可不填（默认 10 元，见 exprun 的 test_trace / test_formats）；这里改测超硬上限 1000 元不收
+            s2 = submit(s, {'decide': '同意', 'note': '上限超硬上限', 'cost_cap_cny': 1000.01}, c)
         except Exception as e:      # 不合格式：交不进去
             s2 = {'status': 'waiting', 'pending': {'name': '花钱确认'}, 'error': str(e)}
         before_finish = {p for p in d.rglob('*') if p.is_file()}
         s = wc.status(s['run'])
         check(s['status'] == 'waiting' and s['pending'].get('name') == '花钱确认' and '确认预留' not in names(s),
-              f'(e) 同意却不写 cost_cap_cny：exp_spend_v4 不收，仍停在花钱确认（{str(s2.get("error"))[:80]}）')
+              f'(e) 同意但 cost_cap_cny 超硬上限 1000：exp_spend_v4 不收，仍停在花钱确认（{str(s2.get("error"))[:80]}）')
         s = submit(s, {'decide': '不同意', 'note': '太贵，不跑'}, c)
         ns = names(s)
         check(s['status'] == 'done' and ns[-4:] == ['收尾', '总表查凭证', '写报告', '报告查凭证']
