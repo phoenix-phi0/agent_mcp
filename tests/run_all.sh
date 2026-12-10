@@ -215,6 +215,7 @@ run 外部结果对步 $PY tests/tools/test_wf_stale_submit.py
 run 编排提交   $PY tests/tools/test_wf_submit.py
 run 提交中文键   $PY tests/tools/test_wf_submit_ascii.py
 run 编排角色工具 $PY tests/tools/test_wf_gsb_tools.py
+run 实验卡exprun $PY tests/tools/test_exprun_card_tools.py
 run 编排成本分配 $PY tests/tools/test_wf_cost.py
 run claude换端点 $PY tests/tools/test_claude_endpoint.py
 run 编排代码重构 $PY tests/tools/test_wf_refactor.py

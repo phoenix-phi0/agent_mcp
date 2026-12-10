@@ -43,6 +43,9 @@ goose 1.55 每轮只执行一个工具，所以这里的工具都一次做完多
   总超时 1800 秒，超时按进程组杀），结果原样返回它的 stdout；退出码非 0 时前面加「退出码 N」并附
   stderr 末尾。单次最多阻塞 GSB_MAX_BLOCK 秒，没跑完返回 still_running + diagnose_id，再调 diagnose_wait。
   MCP 退出时杀掉还在跑的 diagnose。测试用 GSB_DIAGNOSE_SCRIPT 指向假脚本。
+- cmd_list / cmd_run（GSB_CMD=1 时才有）：按 tools/cmd_table.json 执行固定指令，调用方取 GSB_CMD_CALLER
+  （默认 small_model）。GSB_CMD_ONLY（逗号分隔指令名）在调用方权限之上再收一层：设了就只列出、只放行
+  白名单里的指令（白名单外的 cmd_run 直接拒，不调 cmd）；只能收紧，白名单写了调用方无权的指令 cmd.py 照样拒。
 
 goose 对 stdio 扩展的单次工具调用有超时（--with-extension 固定 300 秒，
 命令行改不了），所以单次调用最多阻塞 GSB_MAX_BLOCK 秒（默认 270）。
@@ -2318,6 +2321,29 @@ DIAGNOSE_TOOLS = [
          "required": ["diagnose_ids"]}},
 ]
 
+def _cmd_only():
+    """GSB_CMD_ONLY：指令白名单（逗号分隔）。没设返回 None（不限定）；设了但是空的按「一条都不放」处理。"""
+    raw = os.environ.get("GSB_CMD_ONLY")
+    if raw is None:
+        return None
+    return {x.strip() for x in raw.split(",") if x.strip()}
+
+
+def _cmd_describe(cmd, caller, name=None):
+    """cmd.describe_as 加上 GSB_CMD_ONLY 过滤：白名单外的指令不列、不给细节。
+    只在 cmd.py 已按调用方过滤的结果上再删，不会多出调用方无权的指令。"""
+    only = _cmd_only()
+    if only is None:
+        return cmd.describe_as(caller, name)
+    if name is not None:
+        return cmd.describe_as(caller, name) if isinstance(name, str) and name in only else "指令不存在或无权限。"
+    text = cmd.describe_as(caller)
+    if not text:
+        return text
+    hidden = [c["name"] + "(" for c in cmd.list_as(caller) if c["name"] not in only]
+    return "\n".join(x for x in text.split("\n") if not x.startswith(tuple(hidden)))
+
+
 def _cmd_listing():
     """指令短列表直接放进 cmd_run 的工具说明：模型不用先调一次 cmd_list 才知道有什么指令。
     读不到指令表就退回一句话说明，不让整个服务器起不来。"""
@@ -2326,7 +2352,7 @@ def _cmd_listing():
         if root not in sys.path:
             sys.path.insert(0, root)
         from tools import cmd
-        return cmd.describe_as(os.environ.get("GSB_CMD_CALLER") or "small_model")
+        return _cmd_describe(cmd, os.environ.get("GSB_CMD_CALLER") or "small_model")
     except Exception:
         return ""
 
@@ -2381,6 +2407,10 @@ def _priority_instructions():
     if {"cmd_list", "cmd_run"} <= have:
         p.append("固定指令的列表就在 cmd_run 的说明里，直接用 cmd_run 执行；"
                  "参数细节不清楚时用 cmd_list 给 name 查，长任务用 job。")
+        if any(n.startswith("exprun_") for n in (_cmd_only() or ())):
+            p.append("查实验任务状态、账本、清单用 cmd_run 调 exprun_*（"
+                     + " / ".join(sorted(n for n in _cmd_only() if n.startswith("exprun_")))
+                     + "），不要自己读写 exprun 的状态目录；提交 / 花钱只有流程能做。")
     if "search" in have:
         p.append("不知道东西叫什么、要在大文件里定位、想知道以前查过没有，先用 search 找线索"
                  "（scope=exp 搜以前的任务和探针结论），再用 read_files 核实。")
@@ -2432,7 +2462,13 @@ def _call(name, args, cancel):
         from tools import cmd
         caller = os.environ.get("GSB_CMD_CALLER") or "small_model"
         if name == "cmd_list":
-            return cmd.describe_as(caller, args.get("name"))
+            return _cmd_describe(cmd, caller, args.get("name"))
+        only = _cmd_only()
+        if only is not None and (not isinstance(args.get("name"), str) or args["name"] not in only):
+            # 白名单外：不调 cmd（也就不执行、不进审计），返回和 cmd.run_as 拒绝时同样的结构
+            allowed = "、".join(sorted(only)) or "（无）"
+            return json.dumps({"status": "rejected", "exit_code": None, "output": "", "job": None,
+                               "reason": f"name: 这个角色只能用这些指令：{allowed}"}, ensure_ascii=False)
         return json.dumps(cmd.run_as(caller, args.get("name"), args.get("args")), ensure_ascii=False)
     if name == "read_files":
         return read_files(args.get("files"), args.get("max_chars_per_file"),

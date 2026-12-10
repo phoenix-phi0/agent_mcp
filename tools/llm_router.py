@@ -1687,8 +1687,11 @@ class RouterClient:
 # probe 是只读探针（Claude haiku，plan 模式），review 是独立审查员（只读）；*_wait 跟着自动挂上。
 # 不开 run_wait（任意 shell）、read_files（任意路径）、multi_edit（与 Edit 重复）、verify（按引擎仓库
 # 的 .venv 核对环境，普通项目会判「环境不符」）。
-GSB_AGENT_TOOLS = ("probe", "review")     # 角色卡 agentic.mcp_tools 能写的全部
+# exprun：挂 cmd_list / cmd_run（调用方 small_model），再用 GSB_CMD_ONLY 只留下 exprun 的四个只读指令；
+# 花钱级（confirm / submit / retry）cmd.py 写死只有 workflow 能调，这里白名单也不写。
+GSB_AGENT_TOOLS = ("probe", "review", "exprun")     # 角色卡 agentic.mcp_tools 能写的全部
 _GSB_WAIT = {"probe": "probe_wait", "review": "review_wait"}
+EXPRUN_READ_CMDS = ("exprun_status", "exprun_watch", "exprun_ledger", "exprun_manifest_verify")
 
 
 def gsb_claude_bin():
@@ -1702,19 +1705,22 @@ def gsb_claude_bin():
 
 
 def gsb_mcp(tools):
-    """(mcpServers 里的一项, 要放行的工具名列表)。tools 为空返回 (None, [])。只管 probe、review。"""
-    tools = [t for t in dict.fromkeys(tools or []) if t in _GSB_WAIT]
+    """(mcpServers 里的一项, 要放行的工具名列表)。tools 为空返回 (None, [])。只管 GSB_AGENT_TOOLS 里的。"""
+    tools = [t for t in dict.fromkeys(tools or []) if t in GSB_AGENT_TOOLS]
     if not tools:
         return None, []
     names = []
     for t in tools:
-        names += [t, _GSB_WAIT[t]]
+        names += ["cmd_list", "cmd_run"] if t == "exprun" else [t, _GSB_WAIT[t]]
     env = {"GSB_TOOLS_ONLY": ",".join(names), "GSB_MAX_BLOCK": "270"}
     # 探针和审查要再起 claude：服务端只在 PATH 里找，而后台跑编排的进程 PATH 里常常没有 ~/.local/bin
     # （真跑时 review 报过「找不到 claude」）。这里找到绝对路径直接交给它
-    claude = gsb_claude_bin()
+    claude = gsb_claude_bin() if set(tools) & set(_GSB_WAIT) else None
     if claude:
         env["GSB_CLAUDE_BIN"] = claude
+    if "exprun" in tools:
+        # 调用方写死 small_model（不继承外面的 GSB_CMD_CALLER），指令再收到 exprun 的四个只读的
+        env.update(GSB_CMD="1", GSB_CMD_CALLER="small_model", GSB_CMD_ONLY=",".join(EXPRUN_READ_CMDS))
     if "probe" in tools:
         env.update(GSB_PROBE="1", GSB_PROBE_BACKEND="claude")
     if "review" in tools:
