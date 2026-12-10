@@ -1,0 +1,32 @@
+{
+  "model": "cli:claude/opus",
+  "effort": "high",
+  "cost": 15,
+  "category": "实现",
+  "description": "实验工程师高档（opus@high）。和 EXP_ENGINEER 同样的权限和技能，做难的子任务：跨多个脚本的改动、评测/训练代码的正确性、泄漏与口径的细节、调查疑难失败。用于 exp_task_v3.wf，由调度按难度指派（格式 exp_step）。",
+  "packages": [],
+  "skills": [
+    "skills/experiment_step.md"
+  ],
+  "agentic": {
+    "cwd": "work/{project}",
+    "allowed_tools": [
+      "Read",
+      "Write",
+      "Edit",
+      "Glob",
+      "Grep",
+      "Bash(ls:*)",
+      "Bash(python:*)",
+      "Bash(python3:*)",
+      "Bash(sha256sum:*)",
+      "Bash(wc:*)"
+    ],
+    "timeout": 3600,
+    "max_turns": 120,
+    "venv": false,
+    "mcp_tools": [
+      "exprun"
+    ]
+  }
+}

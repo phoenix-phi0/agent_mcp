@@ -1,0 +1,31 @@
+{
+  "model": "cli:claude/haiku",
+  "cost": 1,
+  "category": "实现",
+  "description": "实验工程师便宜档（haiku）。和 EXP_ENGINEER 同样的权限和技能，做简单、机械、写得很清楚的子任务：跑现成脚本、汇总照抄数字、改一两处参数、核对文件和哈希。用于 exp_task_v3.wf，由调度按难度指派（格式 exp_step）。",
+  "packages": [],
+  "skills": [
+    "skills/experiment_step.md"
+  ],
+  "agentic": {
+    "cwd": "work/{project}",
+    "allowed_tools": [
+      "Read",
+      "Write",
+      "Edit",
+      "Glob",
+      "Grep",
+      "Bash(ls:*)",
+      "Bash(python:*)",
+      "Bash(python3:*)",
+      "Bash(sha256sum:*)",
+      "Bash(wc:*)"
+    ],
+    "timeout": 3600,
+    "max_turns": 120,
+    "venv": false,
+    "mcp_tools": [
+      "exprun"
+    ]
+  }
+}

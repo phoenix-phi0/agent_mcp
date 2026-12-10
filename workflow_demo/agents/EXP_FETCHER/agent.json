@@ -1,0 +1,34 @@
+{
+  "model": "cli:claude/sonnet",
+  "effort": "medium",
+  "cost": 3,
+  "category": "实现",
+  "description": "实验取回员（sonnet）。只做 exp_task_workflow 的「监控取回」：用同一任务号等 Colab/Kaggle 跑完、取回结果，或用 rclone 只读从 gdrive:colab_cache/ 拷文件到实验目录并核对 sha256；不写代码、不提交、不重跑、不删改云端。格式 exp_step。",
+  "packages": [],
+  "skills": [
+    "skills/fetch.md"
+  ],
+  "agentic": {
+    "cwd": "work/{project}",
+    "allowed_tools": [
+      "Read", "Write", "Edit", "Glob", "Grep",
+      "Bash(ls:*)", "Bash(wc:*)", "Bash(sha256sum:*)", "Bash(mkdir -p:*)",
+      "Bash(/workspace/colab_cli/rclone --config /workspace/colab_cli/rclone.conf lsf gdrive:colab_cache/*)",
+      "Bash(/workspace/colab_cli/rclone --config /workspace/colab_cli/rclone.conf size gdrive:colab_cache/*)",
+      "Bash(/workspace/colab_cli/rclone --config /workspace/colab_cli/rclone.conf hashsum md5 gdrive:colab_cache/*)",
+      "Bash(/workspace/colab_cli/rclone --config /workspace/colab_cli/rclone.conf copy gdrive:colab_cache/*)",
+      "Bash(/workspace/colab_cli/rclone --config /workspace/colab_cli/rclone.conf copyto gdrive:colab_cache/*)",
+      "Bash(python3 lora/colab_tool_lora.py wait:*)", "Bash(python3 lora/colab_tool_lora.py show:*)",
+      "Bash(python3 lora/colab_tool_lora.py budget:*)",
+      "Bash(python3 colab_tool_fit.py wait:*)", "Bash(python3 colab_tool_fit.py show:*)",
+      "Bash(python3 colab_tool_fit.py budget:*)",
+      "Bash(python3 rt/colab_tool_long.py wait:*)", "Bash(python3 rt/colab_tool_long.py show:*)",
+      "Bash(python3 probe/kaggle_tool.py wait:*)", "Bash(python3 probe/kaggle_tool.py show:*)",
+      "Bash(python3 probe/kaggle_tool.py status:*)", "Bash(python3 probe/kaggle_tool.py budget:*)"
+    ],
+    "timeout": 3600,
+    "max_turns": 80,
+    "venv": false,
+    "mcp_tools": ["exprun"]
+  }
+}
