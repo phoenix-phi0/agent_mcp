@@ -17,6 +17,12 @@
 #          连续 3 次不过才问人
 # 循环没有固定轮数，只受引擎单条跳转 1000 次的硬上限保护；花钱、留出集、预登记这些关口仍由机器硬查。
 # 收尾、总表、报告和 v1 / v2 相同。运行中途别改本文件（每次推进都按当前脚本回放）；要改就另起新文件。
+# 提交运行（v4）：不交工程师，由 exprun 指令节点按 step.job_spec.job 一路执行；指令记录是 {状态, 结果, data}，
+#   成没成看「状态」（exprun 结果行 ok=true ⇔ 退出码 0 ⇔ 状态 成功），细节看 data（exprun 的结果行）。
+#   要先有：已冻结的预登记（frozen，传 {dir}/{frozen.-1.path} 和 sha256；没冻结就在核对预登记报错停下，碰留出数据的在生成清单就停；
+#   生成清单只有碰留出数据时才带 allow_holdout 和 prereg——exprun 要求这三个要么都给要么都不给）、
+#   实验目录下 jobs/<job>/job_spec.json（和 step.job_spec 一致）与 jobs/<job>/requirements.lock（preflight 只认文件路径）。
+#   每轮开头清空这些指令记录，跑完记进 done（只留 状态 和 data），调度看得到提交、取回、账本的结果。
 清空 frozen
 清空 holdouts
 清空 done
@@ -41,16 +47,28 @@
     清空 acc
     清空 r
     清空 sp
+    清空 mb
+    清空 mv
+    清空 pf
+    清空 pc
+    清空 cf
+    清空 sub_res
+    清空 retry_res
+    清空 wt
+    清空 st
+    清空 ft
+    清空 stp
+    清空 ldg
     如果 sub.0 为空
         调度
-            任务 你是实验 {plan.id} 的总调度（技能「调度怎么派活」）。需求原文：{content}。预算：{budget}。参考文本 plan 是提纲（可以偏离，按实际情况来），done 是已经做的子任务（按先后，含结果、机器检查、验收和没过的地方 bad），rulings 是本轮已定的口径（以它为准），prereg 是已冻结的预登记，holdouts 是碰过的留出数据，feedback 是整体验收没过时的意见。决定下一件事：派活就给一个子任务 step 并判断复杂度 complexity（简单 = 工程师一次做完；复杂 = 交二级调度拆，写清目标和整段的完成标准；预登记冻结、花钱的提交、碰留出数据的评测、判线只能是简单、由你亲自派）；简单的再按难度配卡 agent：EXP_ENGINEER_LITE（haiku，便宜）做照现成脚本跑、照抄数字、改一两处参数、核对文件，EXP_ENGINEER（sonnet）做一般的写脚本加冒烟、提交、汇总，EXP_ENGINEER_SENIOR（opus，贵）做跨多个脚本的改动、评测/训练代码正确性、泄漏与口径细节、疑难失败；上一件因为能力不够没过就升一档（字段同实验步骤清单的一步；一件可以包含写代码、冒烟、修到冒烟通过；花钱的提交、预登记冻结、碰留出数据的评测、判线各自单独一件；判线和碰留出数据之前必须已有预登记冻结；留出数据每轮只评一次、评过不能再评；花钱的标 spend=是）。上一件没过就看 bad 决定是改了再做、换个做法还是问人。只有遇到要改已冻结的预登记、超出预算、需求和预登记互相矛盾、或 rulings 和需求都定不了的取舍时才问人。需求已经回答了（判线做完、报告要的数字都在 done 里），或者确定答不了，就写完成和结论。实验目录 work/{project}，只读；不写凭证
+            任务 你是实验 {plan.id} 的总调度（技能「调度怎么派活」）。需求原文：{content}。预算：{budget}。参考文本 plan 是提纲（可以偏离，按实际情况来），done 是已经做的子任务（按先后，含结果、机器检查、验收和没过的地方 bad），rulings 是本轮已定的口径（以它为准），prereg 是已冻结的预登记，holdouts 是碰过的留出数据，feedback 是整体验收没过时的意见。决定下一件事：派活就给一个子任务 step 并判断复杂度 complexity（简单 = 工程师一次做完；复杂 = 交二级调度拆，写清目标和整段的完成标准；预登记冻结、花钱的提交、碰留出数据的评测、判线只能是简单、由你亲自派）；简单的再按难度配卡 agent：EXP_ENGINEER_LITE（haiku，便宜）做照现成脚本跑、照抄数字、改一两处参数、核对文件，EXP_ENGINEER（sonnet）做一般的写脚本加冒烟、提交、汇总，EXP_ENGINEER_SENIOR（opus，贵）做跨多个脚本的改动、评测/训练代码正确性、泄漏与口径细节、疑难失败；上一件因为能力不够没过就升一档（字段同实验步骤清单的一步；一件可以包含写代码、冒烟、修到冒烟通过；花钱的提交、预登记冻结、碰留出数据的评测、判线各自单独一件；判线和碰留出数据之前必须已有预登记冻结；留出数据每轮只评一次、评过不能再评；花钱的标 spend=是；提交运行由 exprun 指令执行、不交工程师：step 带 job_spec，之前要已有预登记冻结（PREREG.json 带 eval_scope.by_set），并已有子任务把 job_spec 原样写进 jobs/<job>/job_spec.json、依赖锁写进 jobs/<job>/requirements.lock，取回的文件落在实验目录里，done 里有提交、取回和账本的结果）。上一件没过就看 bad 决定是改了再做、换个做法还是问人。只有遇到要改已冻结的预登记、超出预算、需求和预登记互相矛盾、或 rulings 和需求都定不了的取舍时才问人。需求已经回答了（判线做完、报告要的数字都在 done 里），或者确定答不了，就写完成和结论。实验目录 work/{project}，只读；不写凭证
             角色 {dispatcher 或 EXP_DISPATCHER}
             文本 plan done rulings prereg=frozen holdouts feedback
             格式 exp_next_v4
             记录 nx
     如果 sub.0 不为空
         二级调度
-            任务 你是实验 {plan.id} 的二级调度。父任务是参考文本 parent（目标在 detail，完成标准：{sub.0.acceptance}），总调度为什么派它见 why。需求原文：{content}。预算：{budget}。把父任务拆成子任务一件件派：每次派一件（step，字段同实验步骤清单的一步，工程师一次做完并自测；花钱的标 spend=是），并按难度配卡 agent（EXP_ENGINEER_LITE 便宜档做机械活、EXP_ENGINEER 做一般活、EXP_ENGINEER_SENIOR 做难活；没过且像是能力不够就升一档），看 done 里上一件的结果（bad 是没过的地方）再决定下一件。父任务的完成标准都满足了就写完成和结论（会有独立验收按完成标准判，没过的意见在 parent_feedback）。预登记冻结、判线、碰留出数据的评测不归你派；做不了、要越权、或者要人拍板，就写上报并在 why 写清原因，交回总调度。rulings 是本轮已定的口径（以它为准）。实验目录 work/{project}，只读；不写凭证
+            任务 你是实验 {plan.id} 的二级调度。父任务是参考文本 parent（目标在 detail，完成标准：{sub.0.acceptance}），总调度为什么派它见 why。需求原文：{content}。预算：{budget}。把父任务拆成子任务一件件派：每次派一件（step，字段同实验步骤清单的一步，工程师一次做完并自测；花钱的标 spend=是；提交运行由 exprun 指令执行，要求同总调度：带 job_spec，jobs/<job>/job_spec.json 和 requirements.lock 已写好、预登记已冻结），并按难度配卡 agent（EXP_ENGINEER_LITE 便宜档做机械活、EXP_ENGINEER 做一般活、EXP_ENGINEER_SENIOR 做难活；没过且像是能力不够就升一档），看 done 里上一件的结果（bad 是没过的地方）再决定下一件。父任务的完成标准都满足了就写完成和结论（会有独立验收按完成标准判，没过的意见在 parent_feedback）。预登记冻结、判线、碰留出数据的评测不归你派；做不了、要越权、或者要人拍板，就写上报并在 why 写清原因，交回总调度。rulings 是本轮已定的口径（以它为准）。实验目录 work/{project}，只读；不写凭证
             角色 {subplanner 或 EXP_PLANNER}
             文本 parent=sub.0 why=sub.1 done rulings prereg=frozen parent_feedback=subfb plan
             格式 exp_next_v4
@@ -91,17 +109,22 @@
             格式 exp_check
             记录 pre
         如果 cur.0.type == 提交运行
-            生成清单
-                指令 exprun_manifest_build job={cur.0.job_spec.job} root={dir} allow_holdout={cur.0.holdout} prereg={frozen.path} prereg_sha256={frozen.sha256}
-                记录 mb
+            如果 cur.0.holdout == 是
+                生成清单
+                    指令 exprun_manifest_build job={cur.0.job_spec.job} root={dir} allow_holdout=true prereg={dir}/{frozen.-1.path} prereg_sha256={frozen.-1.sha256}
+                    记录 mb
+            如果 cur.0.holdout != 是
+                生成清单
+                    指令 exprun_manifest_build job={cur.0.job_spec.job} root={dir} allow_holdout=false
+                    记录 mb
             核对清单
                 指令 exprun_manifest_verify job={cur.0.job_spec.job}
                 记录 mv
             运行预检
-                指令 exprun_preflight job={cur.0.job_spec.job} job_spec={cur.0.job_spec}
+                指令 exprun_preflight job={cur.0.job_spec.job} job_spec={dir}/jobs/{cur.0.job_spec.job}/job_spec.json lock={dir}/jobs/{cur.0.job_spec.job}/requirements.lock
                 记录 pf
             核对预登记
-                指令 exprun_prereg_check job={cur.0.job_spec.job} job_spec={cur.0.job_spec} prereg={frozen.path} prereg_sha256={frozen.sha256}
+                指令 exprun_prereg_check job={cur.0.job_spec.job} job_spec={dir}/jobs/{cur.0.job_spec.job}/job_spec.json prereg={dir}/{frozen.-1.path} prereg_sha256={frozen.-1.sha256}
                 记录 pc
             花钱确认
                 任务 实验 {plan.id} 的这一步要花钱，执行前要人确认：「{cur.0.name}」（{cur.0.type}），预计 {cur.0.estimate.platform}、GPU {cur.0.estimate.gpu_hours} 小时、费用 {cur.0.estimate.cost}。预算：{budget}。参考文本 step 是这一步。同意就执行；不同意这一步不做，直接写实验总表收尾
@@ -116,15 +139,15 @@
                 确认预留
                     指令 exprun_confirm job={cur.0.job_spec.job} trace={workflow_trace}
                     记录 cf
-                如果 cf.ok == true
+                如果 cf.状态 == 成功
                     提交运行
                         指令 exprun_submit job={cur.0.job_spec.job}
                         记录 sub_res
-                    如果 sub_res.ok == false
+                    如果 sub_res.状态 != 成功
                         重试提交
                             指令 exprun_retry job={cur.0.job_spec.job}
                             记录 retry_res
-                    如果 sub_res.ok == true 或 retry_res.ok == true
+                    如果 sub_res.状态 == 成功 或 retry_res.状态 == 成功
                         标记:watch_loop
                         等待运行
                             指令 exprun_watch job={cur.0.job_spec.job} max_seconds=150 interval=10
@@ -206,7 +229,7 @@
                     存储 bad acc
             如果 cur.0.type == 预登记冻结 且 post.状态 == 成功 且 bad.0 为空
                 存储 frozen post.data.prereg
-            存储 done name=cur.0.name type=cur.0.type step=cur.0 result=r check=post.data review=acc bad=bad parent=sub
+            存储 done name=cur.0.name type=cur.0.type step=cur.0 result=r check=post.data review=acc bad=bad parent=sub manifest=mb[状态,data] preflight=pf[状态,data] prereg_check=pc[状态,data] confirm=cf[状态,data] submit=sub_res[状态,data] retry=retry_res[状态,data] fetch=ft[状态,data] stop=stp[状态,data] ledger=ldg[状态,data]
             如果 bad.0 为空
                 清空 fails
             如果 bad.0 不为空

@@ -255,6 +255,7 @@ run 前端检查流程 $PY tests/tools/test_wf_fe_check.py
 run 实验任务流程 $PY tests/tools/test_wf_exp_task.py
 run 实验任务流程v2 $PY tests/tools/test_wf_exp_task_v2.py
 run 实验任务流程v3 $PY tests/tools/test_wf_exp_task_v3.py
+run 实验任务流程v4 $PY tests/tools/test_wf_exp_task_v4.py
 run 查看器运行配置 $PY tests/tools/test_trace_config.py
 run 查看器启动运行 $PY tests/tools/test_trace_start.py
 run 查看器日语界面 $PY tests/tools/test_trace_i18n.py
