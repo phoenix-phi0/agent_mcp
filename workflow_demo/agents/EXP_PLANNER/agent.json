@@ -1,0 +1,18 @@
+{
+  "model": "cli:claude/sonnet",
+  "effort": "high",
+  "cost": 4,
+  "category": "架构",
+  "description": "实验规划员（sonnet@high，实验目录只读）。读需求和实验目录（README、已有结果、预登记），列实验步骤清单（类型、输入输出、验收条件、预计耗费、是否花钱、是否碰留出数据），收尾时写实验总表条目和下一步建议。用于 exp_task_workflow.wf（格式 exp_plan / exp_ledger）。",
+  "packages": [],
+  "skills": [
+    "skills/experiment_plan.md"
+  ],
+  "agentic": {
+    "cwd": "work/{project}",
+    "allowed_tools": ["Read", "Glob", "Grep", "Bash(ls:*)"],
+    "timeout": 1800,
+    "max_turns": 40,
+    "venv": false
+  }
+}

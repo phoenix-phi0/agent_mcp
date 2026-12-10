@@ -18,6 +18,9 @@
 | ARCHITECT_GLM | GLM（goose） | 审查、评审会发言（交格式不稳） |
 | DESIGNER | sonnet | 前端界面设计 |
 | EXP_DESIGNER | Fable@medium（只读） | 实验设计与评审（experiment_workflow.wf，格式 exp_design / exp_review） |
+| EXP_PLANNER | sonnet@high（实验目录只读） | 实验任务流程（exp_task_workflow.wf）：列实验步骤清单（格式 exp_plan），收尾写实验总表条目和下一步建议（格式 exp_ledger）；v3 里兼任二级调度（格式 exp_next） |
+| EXP_PLANNER_GEMINI | Gemini 4 Neon@high（cli:agy，实验目录只读） | 同 EXP_PLANNER（SOUL 和技能照它复制，改 EXP_PLANNER 要同步）；不占 Claude 额度，换卡用 roles={"EXP_PLANNER": "EXP_PLANNER_GEMINI"} |
+| EXP_DISPATCHER | Fable@medium（实验目录只读） | 实验任务流程 v3（exp_task_v3.wf）的总调度：逐件决定下一件事，简单的直接派、复杂的交二级调度拆（格式 exp_next） |
 
 ## 分析（只读）
 | 卡 | 模型 | 用在 |
@@ -41,7 +44,7 @@
 | Gemini | ENGINEER_GEMINI_FAST（Gemini 4 Hydrogen@medium，便宜档：简单、机械的改动）、ENGINEER_GEMINI（Gemini 4 Neon@medium，中档：规格写清楚的一般模块）、ENGINEER_GEMINI_SENIOR（Gemini 4 Carbon@high，高档：跨模块、鉴权并发、要权衡的任务）。都经 Antigravity CLI（cli:agy），没有系统级沙箱：写文件靠权限规则限在项目目录，放行 python 跑测试等于可写任意文件，安全边界弱于 Codex |
 | 前端 | FRONTEND_ENGINEER |
 | 仓库 | REPO_ENGINEER（Muse）：在 agent_mcp 的 git 工作树里改代码，改代码验收流程的默认工程师 |
-| 实验 | FOREST_WRITER（sonnet，带 Haiku 探针）：决策森林写手，用于 forest_workflow.wf（格式 forest_round）和 forest_team.wf（定方向 forest_plan、合并 forest_round）；FOREST_WORKER（haiku）：按方向写候选并 try 评测，只用于 forest_team.wf（格式 forest_try）；EXP_RUNNER（sonnet）：按实验设计写脚本、用 colab_tool 在 Colab 上跑，用于 experiment_workflow.wf（格式 exp_run）；SHORTCUT_WRITER（fable）：按专家的输入输出统计手写"简便运算"路由规则、用 sc_tool.py 评测，用于 shortcut_workflow.wf（格式 shortcut_round） |
+| 实验 | FOREST_WRITER（sonnet，带 Haiku 探针）：决策森林写手，用于 forest_workflow.wf（格式 forest_round）和 forest_team.wf（定方向 forest_plan、合并 forest_round）；FOREST_WORKER（haiku）：按方向写候选并 try 评测，只用于 forest_team.wf（格式 forest_try）；EXP_RUNNER（sonnet）：按实验设计写脚本、用 colab_tool 在 Colab 上跑，用于 experiment_workflow.wf（格式 exp_run）；EXP_ENGINEER_LITE（haiku）/ EXP_ENGINEER_SENIOR（opus@high）：和 EXP_ENGINEER 同权限同技能的便宜档 / 高档，exp_task_v3.wf 里由调度按难度指派；EXP_ENGINEER（sonnet@high）：实验任务流程（exp_task_workflow.wf）里逐步执行：写代码、冒烟、提交运行、取回、汇总、写 PREREG.json、按预登记公式判线（格式 exp_step）；EXP_FETCHER（sonnet）：实验任务流程的「监控取回」专用：等远端任务、用 rclone 只读从 gdrive:colab_cache/ 取回并核对哈希，不写代码、不提交、不删改云端（格式 exp_step）；SHORTCUT_WRITER（fable）：按专家的输入输出统计手写"简便运算"路由规则、用 sc_tool.py 评测，用于 shortcut_workflow.wf（格式 shortcut_round） |
 
 `MUSE` 也是 Muse 工程师，是早先另一种接法的卡，和 ENGINEER_MUSE 重复，留待决定。
 

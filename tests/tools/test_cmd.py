@@ -261,6 +261,9 @@ class CommandTests(unittest.TestCase):
             'secret_scan': {'paths': ['tools/cmd.py']},
             'expect_text': {'text': 'EXIT=0', 'pattern': '^EXIT=0$'},
             'file_size': {'path': '/workspace/agent_mcp/tools/cmd.py', 'max_bytes': 1000000},
+            # 实验流程的规矩检查（scripts/cmd/exp_tools.py，详测在 test_wf_exp_task.py）
+            'exp_check': {'stage': 'before', 'dir': '/workspace/agent_mcp/data/tmp/x_exp',
+                          'step': '{"name": "判线", "type": "判线"}', 'frozen': '[]', 'round': 'R1'},
             'wt_add': {'path': '/workspace/agent_mcp/data/tmp/x_wt'},
             'dir_test': {'dir': '/workspace/agent_mcp/data/tmp/x_wt', 'path': 'tests/tools/test_cmd.py'},
             'staged_test': {'path': 'tests/tools/test_cmd.py', 'from': 'head'},

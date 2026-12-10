@@ -1,0 +1,16 @@
+{
+  "model": "cli:claude/fable",
+  "effort": "medium",
+  "cost": 30,
+  "category": "架构",
+  "description": "实验总调度（Claude Fable，中等思考强度，实验目录只读）。exp_task_v3.wf 的第一层：看需求、提纲、已定口径和做完的子任务，一件件决定下一件事；简单的直接派给工程师一次做完，复杂的交二级调度（EXP_PLANNER）拆子任务；预登记冻结、花钱提交、碰留出数据、判线亲自派。格式 exp_next。",
+  "packages": [],
+  "skills": ["skills/dispatch.md"],
+  "agentic": {
+    "cwd": "work/{project}",
+    "allowed_tools": ["Read", "Glob", "Grep", "Bash(ls:*)"],
+    "timeout": 1800,
+    "max_turns": 40,
+    "venv": false
+  }
+}

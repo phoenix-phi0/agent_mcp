@@ -1,0 +1,166 @@
+# 实验任务流程：先规划这一轮的步骤清单，人看过再逐项执行。会议不在这里：会开完，结论作为需求（content）交给本流程。
+# 规划（EXP_PLANNER，格式 exp_plan，「确认 之后」停下让人看清单；approve 时可带改后的清单，执行中也能用 plan / edit_plan 改没跑的步骤）
+# → 遍历 plan.steps，每一步：
+#   执行前检查（指令 exp_check before）：判线 / 碰留出数据（holdout=是）之前要有已完成的预登记冻结、PREREG 的 sha256 没变；
+#     留出集每轮（plan.id）只评一次（这次运行的记录 + EXPERIMENTS.jsonl）；标了不花钱、预计费用却大于 0。违反就报错停下（格式 exp_check）
+#   → 花钱的步骤（spend=是）先停在 HUMAN「花钱确认」（格式 exp_spend），不同意就不做，后面的步骤都不做，直接收尾
+#   → 按类型分派：写代码 / 冒烟 / 提交运行 / 汇总 / 预登记冻结 / 判线 交工程师（cwd=work/{project}）；
+#     监控取回 交取回员（EXP_FETCHER：只读 rclone + 平台工具 wait/show，不写代码不提交）且「确认 之前」停下：人可以直接 submit 结果，
+#     或 execute 让取回员去等；监控取回没过时的返工也交取回员，其他类型的返工交工程师；
+#     本机检查 不调模型：test 写了就用指令 dir_test 跑实验目录下的测试；人工决定 交 HUMAN（status 不是完成就到此停下）
+#   → 执行后检查（指令 exp_check after）：声明的输出都在、结果和输出里没有凭证、冻结步算 PREREG 的 sha256、
+#     判线步按 PREREG 的公式复算（公式不一样、算出来对不上、PREREG 被改都是违规，报错停下）；没做完、输出缺了记成可返工的毛病
+#   → 验收（写代码等交给工程师的步骤）：ACCEPTOR 按这一步的验收条件判（依据 + 把握），把握低换 ACCEPTOR_SENIOR，
+#     抽查依据（指令 check_evidence）对不上也换高档重判；本机检查只看机器结果，人工决定不验收
+#   → 不过就返工（工程师，最多 2 次，rw 记次数）；返工用完、验收员判需裁决、或者碰留出数据的步骤（不自动返工）没过，交 HUMAN 判，不通过就到此停下
+# → 收尾：EXP_PLANNER 写实验总表条目和下一步建议（格式 exp_ledger）→ 查凭证 → SCRIBE 写报告（record_note）→ 查凭证
+#   入口再用「追加实验总表」把条目写进 work/{project}/EXPERIMENTS.jsonl（PREREG 哈希、留出评了几次、运行记录由流程记录补）
+# 机器记的：frozen（已冻结的 PREREG：path、sha256、formula…）、holdouts（碰过留出数据的步骤和轮次）、done（每步结果）、halt（中止原因）。
+# 入口脚本要设：content project dir budget（project = 实验目录名，卡的 cwd 是 work/{project}；dir 是它的绝对路径，给指令用）
+# 可选：planner（默认 EXP_PLANNER）、engineer（默认 EXP_ENGINEER）、fetcher（默认 EXP_FETCHER）、acceptor（默认 ACCEPTOR）
+清空 frozen
+清空 holdouts
+清空 done
+清空 halt
+规划
+    任务 实验需求：{content}。实验目录是 work/{project}（当前目录，只读）：先读 README、已有的预登记和结果、EXPERIMENTS.jsonl（用过的实验编号）。按技能「实验步骤清单」列这一轮的步骤（按执行顺序，每步写类型、detail、inputs、outputs、验收条件、预计耗费、是否花钱、是否碰评测/留出数据）。预算：{budget}。判线和碰评测 / 留出数据的步骤之前要先有一步预登记冻结（写 PREREG.json）；花钱的步骤标 spend=是。只列步骤，不执行
+    角色 {planner 或 EXP_PLANNER}
+    格式 exp_plan
+    确认 之后
+    记录 plan
+遍历 step 于 plan.steps
+    如果 halt.0 为空
+        清空 rw
+        清空 r
+        执行前检查
+            指令 exp_check stage=before dir={dir} step={step} frozen={frozen} holdouts={holdouts} round={plan.id}
+            格式 exp_check
+            记录 pre
+        如果 step.spend == 是
+            花钱确认
+                任务 实验 {plan.id} 的这一步要花钱，执行前要人确认：「{step.name}」（{step.type}），预计 {step.estimate.platform}、GPU {step.estimate.gpu_hours} 小时、费用 {step.estimate.cost}。预算：{budget}。参考文本 step 是这一步。同意就执行；不同意这一步不做，后面的步骤也都不做，直接写实验总表收尾
+                角色 HUMAN
+                文本 step plan_id=plan.id
+                格式 exp_spend
+                记录 sp
+            如果 sp.decide == 不同意
+                存储 halt step=step.name why=sp.note
+        如果 halt.0 为空
+            如果 step.type != 本机检查 且 step.type != 监控取回 且 step.type != 人工决定
+                执行
+                    任务 实验 {plan.id} 的一步：「{step.name}」（{step.type}）。按参考文本 step 的 detail 做，产出 step.outputs 里的文件（相对实验目录），验收条件：{step.acceptance}。实验目录 work/{project} 就是当前目录。参考文本 prereg 是已冻结的预登记（判线只按它的 formula 算），done 是前面各步的结果。只做这一步，不做后面的；不打印、不写入任何凭证
+                    角色 {engineer 或 EXP_ENGINEER}
+                    文本 step prereg=frozen done plan_id=plan.id
+                    格式 exp_step
+                    记录 r
+            如果 step.type == 监控取回
+                监控取回
+                    任务 实验 {plan.id} 的一步：「{step.name}」（监控取回）。等前面提交的远端任务跑完（平台、任务号见参考文本 done），用同一个任务号取回结果文件，不重新提交；产出 step.outputs，验收条件：{step.acceptance}。这一步开始前会停下：人可以自己看平台、直接交结果，也可以让取回员来等。不打印凭证
+                    角色 {fetcher 或 EXP_FETCHER}
+                    文本 step prereg=frozen done plan_id=plan.id
+                    格式 exp_step
+                    确认 之前
+                    记录 r
+            如果 step.type == 人工决定
+                人工决定
+                    任务 实验 {plan.id} 要人拍板：「{step.name}」。{step.detail}。参考文本 step 是这一步，done 是前面各步的结果。按 exp_step 交：status 写完成就往下走（决定写进 summary），写无法完成就到此停下、直接收尾
+                    角色 HUMAN
+                    文本 step done plan_id=plan.id
+                    格式 exp_step
+                    记录 r
+                如果 r.status != 完成
+                    存储 halt step=step.name why=r.summary
+        如果 halt.0 为空
+            标记:k
+            清空 bad
+            清空 ask
+            如果 step.type == 本机检查 且 step.test 不为空
+                本机测试
+                    指令 dir_test dir={dir} path={step.test}
+                    记录 r
+            执行后检查
+                指令 exp_check stage=after dir={dir} step={step} frozen={frozen} holdouts={holdouts} round={plan.id} result={r}
+                格式 exp_check
+                记录 post
+            如果 step.holdout == 是
+                存储 holdouts post.data.holdout
+            如果 post.状态 == 失败 且 step.type != 人工决定
+                存储 bad post.data
+            如果 post.状态 == 成功 且 step.type != 本机检查 且 step.type != 人工决定
+                验收
+                    任务 按这一步的验收条件验收（清单只有这一条）：{step.acceptance}。另外必查：step.outputs 里的文件都在、内容和结果说的一致（参考文本 check 是机器检查的结果）。参考文本 step 是这一步，result 是工程师交的结果，prereg 是已冻结的预登记。判不满足只限违反验收条件或这一步的 detail；别的毛病写进 suggestions。验收条件写不清、有两种理解时判需裁决并写 question。实验目录 work/{project}，只读，不跑花钱或碰留出数据的命令
+                    角色 {acceptor 或 ACCEPTOR}
+                    文本 step result=r check=post.data prereg=frozen
+                    格式 accept_check
+                    记录 acc
+                如果 acc.把握 == 低
+                    升档验收
+                        任务 上一位验收员把握低，你来重判（参考文本 previous 是它的结果，只当线索）。验收条件：{step.acceptance}。另外必查：step.outputs 里的文件都在、和结果说的一致。判不满足只限违反验收条件或 detail；写不清、有两种理解时判需裁决并写 question。实验目录 work/{project}，只读
+                        角色 ACCEPTOR_SENIOR
+                        文本 step result=r check=post.data prereg=frozen previous=acc
+                        格式 accept_check
+                        记录 acc
+                抽查依据
+                    指令 check_evidence dir={dir} record={acc}
+                    记录 ev
+                如果 ev.状态 == 失败
+                    依据重判
+                        任务 验收结果里有依据对不上文件（参考文本 evidence 的 bad 列出了哪几条），按同一条验收条件重判，对不上的自己重新找文件写依据：{step.acceptance}。实验目录 work/{project}，只读
+                        角色 ACCEPTOR_SENIOR
+                        文本 step result=r check=post.data previous=acc evidence=ev.data
+                        格式 accept_check
+                        记录 acc
+                如果 acc.decide == 需裁决
+                    存储 ask acc
+                如果 acc.decide != 通过
+                    存储 bad acc
+            如果 bad.0 不为空 且 ask.0 为空 且 rw.1 为空 且 step.holdout != 是
+                存储 rw step.name
+                如果 step.type == 监控取回
+                    取回返工
+                        任务 实验 {plan.id} 的「{step.name}」（监控取回）没过：参考文本 bad 是没过的地方（机器检查的 problems，或验收的 task 和不满足的条目）。按 step 的 detail 补取、补核对到满足验收条件：{step.acceptance}。用同一个任务号，不重新提交；实验目录 work/{project}。不打印、不写入任何凭证
+                        角色 {fetcher 或 EXP_FETCHER}
+                        文本 step bad prereg=frozen done plan_id=plan.id
+                        格式 exp_step
+                        记录 r
+                如果 step.type != 监控取回
+                    返工
+                        任务 实验 {plan.id} 的「{step.name}」（{step.type}）没过：参考文本 bad 是没过的地方（机器检查的 problems，或验收的 task 和不满足的条目）。照着改，再按 step 的 detail 重做到满足验收条件：{step.acceptance}。实验目录 work/{project}。已冻结的 PREREG.json 不能改；不打印、不写入任何凭证
+                        角色 {engineer 或 EXP_ENGINEER}
+                        文本 step bad prereg=frozen done plan_id=plan.id
+                        格式 exp_step
+                        记录 r
+                跳转 k 最大 2
+            如果 bad.0 不为空 且 (ask.0 不为空 或 rw.1 不为空 或 step.holdout == 是)
+                验收交给人
+                    任务 实验 {plan.id} 的「{step.name}」（{step.type}）没过，不再自动返工（已经返工 2 次、验收员判需裁决、或者这一步碰了留出数据不能重跑），请人判：通过就接着做后面的步骤；需修改或需裁决就到此停下、直接收尾。验收条件：{step.acceptance}。参考文本 bad 是没过的地方，result 是最后一次的结果，check 是机器检查的结果
+                    角色 HUMAN
+                    文本 step bad result=r check=post.data
+                    格式 accept_check
+                    记录 hacc
+                如果 hacc.decide != 通过
+                    存储 halt step=step.name why=hacc.summary
+            如果 step.type == 预登记冻结 且 post.状态 == 成功 且 halt.0 为空
+                存储 frozen post.data.prereg
+            如果 halt.0 为空
+                存储 done name=step.name type=step.type result=r check=post.data
+收尾
+    任务 实验 {plan.id} 这一轮跑完了（或中途停了，参考文本 halt 写了停在哪一步、为什么）。按参考文本写实验总表的一条（格式 exp_ledger）：plan 是步骤清单，done 是做完的各步结果（数字照抄），prereg 是冻结的预登记，holdouts 是碰过留出数据的步骤。状态：全部做完是完成，停下了是中止；结论写判线结果（过线 / 不过线和数值）或为什么没有结论。再给 1 到 5 条下一步建议（下一轮需求或会议议题，能直接当 content / topic 用）。实验目录 work/{project}，只读；不写凭证
+    角色 {planner 或 EXP_PLANNER}
+    文本 plan done prereg=frozen holdouts halt
+    格式 exp_ledger
+    记录 ledger
+总表查凭证
+    指令 exp_check stage=text dir={dir} result={ledger}
+    格式 exp_check
+    记录 lc
+写报告
+    任务 按参考文本写这一轮实验的汇总报告（种类 汇总报告）：需求和假设、每一步做了什么和结果、预登记和判线、留出集评了几次、耗费、结论、下一步建议；停下了就写停在哪、为什么。只写参考文本里有的事，数字照抄
+    角色 {scribe 或 SCRIBE}
+    文本 plan done ledger prereg=frozen holdouts halt
+    格式 record_note
+    记录 report
+报告查凭证
+    指令 exp_check stage=text dir={dir} result={report}
+    格式 exp_check
+    记录 rc

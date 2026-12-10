@@ -1,0 +1,18 @@
+{
+  "model": "cli:agy/gemini-4-neon",
+  "effort": "high",
+  "cost": 2,
+  "category": "架构",
+  "description": "实验规划员（Gemini 4 Neon@high，经 Antigravity CLI，走 Google 订阅、不占 Claude 额度；实验目录只读）。SOUL 和技能照 EXP_PLANNER 复制：列实验步骤清单（exp_plan）、收尾写实验总表和下一步建议（exp_ledger），v3 可当二级调度（exp_next）。只读靠权限规则加跑完比对文件，不是系统级沙箱。",
+  "packages": [],
+  "skills": [
+    "skills/experiment_plan.md"
+  ],
+  "agentic": {
+    "cwd": "work/{project}",
+    "sandbox": "project-read-only",
+    "timeout": 1800,
+    "max_turns": 40,
+    "venv": false
+  }
+}

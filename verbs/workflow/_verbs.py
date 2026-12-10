@@ -5,6 +5,8 @@
   存约定 work/{project}/CONTRACT.json arch contract_notes 整项目流程
   合并约定 work/{project}/CONTRACT.json plan contract_notes 改项目流程
 「存约定」「合并约定」后面写的是变量名（不带花括号），取出结构化的值原样写成 JSON。
+实验任务流程（exp_task_workflow.wf）跑完追加实验总表（一轮一行，见 _experiment.py）：
+  追加实验总表 work/{project}/EXPERIMENTS.jsonl ledger frozen holdouts report
 """
 import importlib.util
 import re
@@ -75,3 +77,18 @@ def register(reg, workspace):
         warn = data.get("warnings") or []
         return (f"约定已更新 {文件}（{len(data['architecture']['modules'])} 个模块）"
                 + (f"；{len(warn)} 条要人看的：" + "；".join(warn) if warn else ""))
+
+    experiment = _load("_workflow_experiment", "_experiment.py")
+
+    @reg.verb("把实验任务流程收尾交的总表条目追加进实验总表 EXPERIMENTS.jsonl（一轮一行）；后面写变量名")
+    def 追加实验总表(文件: str, 条目: str, 冻结: str = "", 留出: str = "", 报告: str = "") -> str:
+        engine = current_engine()
+        entry = var(engine, 条目, "追加实验总表")
+        frozen = var(engine, 冻结, "追加实验总表", required=False) if 冻结 else []
+        holdouts = var(engine, 留出, "追加实验总表", required=False) if 留出 else []
+        report = var(engine, 报告, "追加实验总表", required=False) if 报告 else None
+        path = experiment.safe_path(engine.workdir, 文件)
+        row = experiment.build(entry, frozen, holdouts, run=engine.lookup("workflow_trace"), root=engine.workdir)
+        row["report"] = experiment.write_report(path, row, report)
+        n = experiment.append(path, row)
+        return f"实验总表 {文件} 第 {n} 行：{row['id']}（{row['status']}）"

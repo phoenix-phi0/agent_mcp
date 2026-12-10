@@ -1,0 +1,15 @@
+{
+ "type": "object",
+ "description": "指令 exp_check 的结果（机器跑，不是模型交）。data.violations 是违反固定规矩的地方（判线前没冻结预登记、PREREG 被改、留出集一轮评两次、花钱却标不花钱、凭证），不为空这一步就报错停下，交给人；data.problems 是可以返工的毛病，不在这里拦。",
+ "required": ["状态", "data"],
+ "properties": {
+  "data": {
+   "type": "object",
+   "required": ["violations", "problems"],
+   "properties": {
+    "violations": {"type": "array", "maxItems": 0, "description": "违反固定规矩：必须是空的"},
+    "problems": {"type": "array"}
+   }
+  }
+ }
+}

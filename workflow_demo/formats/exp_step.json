@@ -1,0 +1,31 @@
+{
+ "type": "object",
+ "description": "实验里一步的结果：做了什么、产出了哪些文件、跑在哪（平台、任务号）、花了多少；判线步另写 decision（只按 PREREG.json 的公式算）。数字照抄结果文件，不编；不写任何凭证。",
+ "additionalProperties": false,
+ "required": ["status", "summary", "outputs", "logs", "open_issues"],
+ "properties": {
+  "status": {"enum": ["完成", "部分完成", "无法完成", "等待中"],
+             "description": "等待中：已提交、还没跑完（提交运行步可以交等待中，后面的监控取回步接着等）。人工决定步：完成 = 往下走，无法完成 = 到此停下"},
+  "summary": {"type": "string", "minLength": 1},
+  "outputs": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["path"],
+              "properties": {"path": {"type": "string", "minLength": 1}, "note": {"type": "string"}}},
+              "description": "这一步产出或改动的文件，相对实验目录"},
+  "logs": {"type": "array", "items": {"type": "string"}, "description": "运行记录路径（run.log、平台日志、本机输出文件）"},
+  "platform": {"type": "string", "description": "跑在哪：本机 / Colab / Kaggle / AutoDL …"},
+  "job_ids": {"type": "array", "items": {"type": "string"}, "description": "平台任务号"},
+  "cost_actual": {"type": "string", "description": "实际耗费（GPU 时长、费用）"},
+  "metrics": {"type": "object", "description": "这一步得到的数字（键是指标名）"},
+  "decision": {
+   "type": "object", "additionalProperties": false, "required": ["formula", "inputs", "value", "verdict"],
+   "description": "判线步必填：formula 照抄 PREREG.json 的 formula，inputs 是公式里每个量的数值（照抄结果文件），value 是算出来的值，verdict 按 PREREG 的 threshold 和 pass_if 判",
+   "properties": {
+    "formula": {"type": "string", "minLength": 1},
+    "inputs": {"type": "object", "additionalProperties": {"type": "number"}},
+    "value": {"type": "number"},
+    "verdict": {"enum": ["过线", "不过线"]}
+   }
+  },
+  "open_issues": {"type": "array", "items": {"type": "string"}},
+  "fix_for": {"type": "string", "description": "返工时：针对哪条要求"}
+ }
+}

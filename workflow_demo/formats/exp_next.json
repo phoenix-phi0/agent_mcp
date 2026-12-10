@@ -1,0 +1,48 @@
+{
+ "type": "object",
+ "description": "实验调度：看需求、提纲、已定口径和已做完的子任务结果，决定下一件事。派活就给一个子任务（字段和实验步骤清单里的一步相同）；拿不准、要人拍板才问人；需求已经回答了（按预登记判线，或者说清为什么答不了）才写完成。",
+ "additionalProperties": false,
+ "required": ["action", "why", "progress"],
+ "properties": {
+  "action": {"enum": ["派活", "问人", "完成", "上报"],
+             "description": "上报只给二级调度用：父任务做不了、要越权（预登记冻结、判线、碰留出数据）或者要人拍板时，把原因写在 why，交回总调度"},
+  "complexity": {"enum": ["简单", "复杂"],
+                 "description": "总调度派活时写：简单 = 工程师一次做完；复杂 = 交二级调度拆成子任务。预登记冻结、花钱提交、碰留出数据、判线只能是简单。二级调度派的都按简单做"},
+  "agent": {"enum": ["EXP_ENGINEER_LITE", "EXP_ENGINEER", "EXP_ENGINEER_SENIOR"],
+            "description": "派活时按难度配卡（只对交工程师的子任务生效；监控取回固定给取回员，人工决定给人）：EXP_ENGINEER_LITE（haiku，成本 1）= 照现成脚本跑、照抄数字汇总、改一两处参数、核对文件和哈希；EXP_ENGINEER（sonnet@high，成本 4）= 一般的写脚本加冒烟、提交、汇总；EXP_ENGINEER_SENIOR（opus@high，成本 15）= 跨多个脚本的改动、评测/训练代码的正确性、泄漏与口径细节、疑难失败。不写就用 EXP_ENGINEER"},
+  "why": {"type": "string", "minLength": 1, "description": "为什么做这个决定（看了哪些结果）"},
+  "progress": {"type": "string", "minLength": 1, "description": "到现在做完了什么、还差什么"},
+  "verify": {"enum": ["是", "否"], "description": "派活时可选：这个子任务做完要不要独立验收（预登记冻结、判线、碰留出数据的子任务总会验收）"},
+  "step": {
+   "type": "object", "additionalProperties": false,
+   "required": ["name", "type", "detail", "inputs", "outputs", "acceptance", "estimate", "spend", "holdout", "test"],
+   "description": "派活时必填：下一个子任务。可以把写代码、冒烟、修到冒烟通过合成一件；花钱的提交、预登记冻结、碰留出数据的评测、判线各自单独一件",
+   "properties": {
+    "name": {"type": "string", "minLength": 1, "maxLength": 80},
+    "type": {"enum": ["写代码", "本机检查", "冒烟", "提交运行", "监控取回", "汇总", "判线", "预登记冻结", "人工决定"]},
+    "detail": {"type": "string", "minLength": 1},
+    "inputs": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "outputs": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "acceptance": {"type": "string", "minLength": 1},
+    "estimate": {
+     "type": "object", "additionalProperties": false, "required": ["platform", "gpu_hours", "cost"],
+     "properties": {
+      "platform": {"type": "string", "minLength": 1},
+      "gpu_hours": {"type": "number", "minimum": 0},
+      "cost": {"type": "string", "minLength": 1}
+     }
+    },
+    "spend": {"enum": ["是", "否"]},
+    "holdout": {"enum": ["是", "否"]},
+    "test": {"type": "string", "pattern": "^$|^tests/[\\w./-]+\\.py$"}
+   }
+  },
+  "question": {"type": "string", "description": "问人时必填：要人拍板的问题（写清选项和各自后果）"},
+  "conclusion": {"type": "string", "description": "完成时必填：结论（判线结果和数值，或为什么答不了）"}
+ },
+ "allOf": [
+  {"if": {"properties": {"action": {"const": "派活"}}}, "then": {"required": ["step"]}},
+  {"if": {"properties": {"action": {"const": "问人"}}}, "then": {"required": ["question"]}},
+  {"if": {"properties": {"action": {"const": "完成"}}}, "then": {"required": ["conclusion"]}}
+ ]
+}

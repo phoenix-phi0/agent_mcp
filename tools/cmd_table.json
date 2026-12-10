@@ -321,6 +321,69 @@
       "max_output": 60000
     },
     {
+      "name": "exp_check",
+      "level": "read",
+      "doc": "实验流程的规矩检查（只读）：before 判线/碰留出数据前要有已冻结的 PREREG 且 sha256 没变、留出集每轮只评一次、标了不花钱却有费用；after 输出文件都在、结果和输出里没有凭证、冻结步算 PREREG 的 sha256、判线按 PREREG 公式复算；text 只查凭证。最后一行 JSON 的 violations 是违规，problems 是可返工的毛病；有任一项退出码 1",
+      "params": {
+        "stage": {
+          "type": "enum",
+          "values": [
+            "before",
+            "after",
+            "text"
+          ],
+          "required": true
+        },
+        "dir": {
+          "type": "path",
+          "required": true,
+          "roots": [
+            "/workspace"
+          ],
+          "glob": "*",
+          "deny": [
+            "*/.git/*",
+            "*/.config/*",
+            "*/.codex/*",
+            "*/.claude/*"
+          ]
+        },
+        "step": {
+          "type": "text",
+          "max_len": 20000,
+          "default": "{}"
+        },
+        "frozen": {
+          "type": "text",
+          "max_len": 20000,
+          "default": "[]"
+        },
+        "holdouts": {
+          "type": "text",
+          "max_len": 20000,
+          "default": "[]"
+        },
+        "round": {
+          "type": "text",
+          "max_len": 40,
+          "default": "",
+          "pattern": "[A-Za-z0-9_.-]{0,40}"
+        },
+        "result": {
+          "type": "text",
+          "max_len": 200000,
+          "default": "{}"
+        }
+      },
+      "cwd": "/workspace/agent_mcp",
+      "steps": [
+        "python3 /workspace/agent_mcp/scripts/cmd/exp_tools.py check {stage} {dir} {step} {frozen} {holdouts} {round} {result}"
+      ],
+      "mode": "sync",
+      "timeout": 60,
+      "max_output": 60000
+    },
+    {
       "name": "wt_add",
       "level": "write",
       "doc": "开 git 工作树：在 workflow_demo/work 下给仓库开一份只有提交过的文件的副本（分支 wf/<目录名>，从 HEAD 开）；已经开过就接着用",

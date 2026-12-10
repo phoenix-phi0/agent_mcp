@@ -214,6 +214,7 @@ run 编排控制   $PY tests/tools/test_workflow_ctl.py
 run 外部结果对步 $PY tests/tools/test_wf_stale_submit.py
 run 编排提交   $PY tests/tools/test_wf_submit.py
 run 提交中文键   $PY tests/tools/test_wf_submit_ascii.py
+run 取回员卡     $PY tests/tools/test_exp_fetcher_card.py
 run 编排角色工具 $PY tests/tools/test_wf_gsb_tools.py
 run 实验卡exprun $PY tests/tools/test_exprun_card_tools.py
 run 编排成本分配 $PY tests/tools/test_wf_cost.py
@@ -251,6 +252,9 @@ run 查看器令牌 $PY tests/tools/test_trace_token.py
 run 人员账号 $PY tests/tools/test_trace_users.py
 run 前端检查指令 $PY tests/tools/test_fe_tools.py
 run 前端检查流程 $PY tests/tools/test_wf_fe_check.py
+run 实验任务流程 $PY tests/tools/test_wf_exp_task.py
+run 实验任务流程v2 $PY tests/tools/test_wf_exp_task_v2.py
+run 实验任务流程v3 $PY tests/tools/test_wf_exp_task_v3.py
 run 查看器运行配置 $PY tests/tools/test_trace_config.py
 run 查看器启动运行 $PY tests/tools/test_trace_start.py
 run 查看器日语界面 $PY tests/tools/test_trace_i18n.py
@@ -277,6 +281,7 @@ run 批量antigravity $PY tests/tools/test_agbatch.py
 run 路由agy     $PY tests/tools/test_llm_router_agy.py
 run Landlock包装器 $PY tests/tools/test_landlock_exec.py
 run agy写沙箱   $PY tests/tools/test_agy_sandbox.py
+run codex只读比对 $PY tests/tools/test_codex_readonly_diff.py
 run 指令执行器 $PY tests/tools/test_cmd.py
 run exprun合入   $PY tests/tools/test_exprun_merge.py
 # tools/exprun 自带的 pytest（约 45 秒，约 700 个用例，全离线、stub 平台）；-p no:cacheprovider 不在源码树里留 .pytest_cache

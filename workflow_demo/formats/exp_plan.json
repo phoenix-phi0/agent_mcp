@@ -1,0 +1,42 @@
+{
+ "type": "object",
+ "description": "实验步骤清单：按需求列出这一轮实验要做的步骤，按执行顺序排。每步写类型、输入输出文件（相对实验目录）、验收条件、预计耗费、是否花钱、是否碰评测/留出数据。判线和碰评测/留出数据的步骤之前必须有一步「预登记冻结」（产出 PREREG.json）。只列步骤，不执行。",
+ "additionalProperties": false,
+ "required": ["id", "summary", "hypothesis", "steps"],
+ "properties": {
+  "id": {"type": "string", "pattern": "^[A-Za-z0-9_.-]{1,40}$",
+         "description": "实验编号（一轮一个，如 R2、rig-qv024）。实验总表按它记，留出集每轮只能评一次也按它查；新一轮换新编号"},
+  "summary": {"type": "string", "minLength": 1, "maxLength": 500, "description": "需求摘要：这一轮要回答什么"},
+  "hypothesis": {"type": "string", "minLength": 1, "description": "假设：预期看到什么、怎么算成立"},
+  "budget_note": {"type": "string", "description": "可选：预计总耗费、和预算的关系"},
+  "steps": {
+   "type": "array", "minItems": 1, "maxItems": 40,
+   "items": {
+    "type": "object", "additionalProperties": false,
+    "required": ["name", "type", "detail", "inputs", "outputs", "acceptance", "estimate", "spend", "holdout", "test"],
+    "properties": {
+     "name": {"type": "string", "minLength": 1, "maxLength": 80, "description": "步骤名，清单里唯一"},
+     "type": {"enum": ["写代码", "本机检查", "冒烟", "提交运行", "监控取回", "汇总", "判线", "预登记冻结", "人工决定"],
+              "description": "写代码 / 冒烟 / 提交运行 / 监控取回 / 汇总 / 判线 / 预登记冻结 交给工程师；本机检查只用指令（输出文件在不在、test 写了就跑测试），不调模型；人工决定停下等人"},
+     "detail": {"type": "string", "minLength": 1, "description": "这一步具体做什么（给执行的人看，写清命令、脚本、参数）"},
+     "inputs": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "输入文件，相对实验目录"},
+     "outputs": {"type": "array", "items": {"type": "string", "minLength": 1},
+                 "description": "输出文件，相对实验目录（流程跑完这一步会逐个查在不在、查凭证）；远端的写 colab:… 这类带前缀的，不查。预登记冻结步要有一个以 PREREG.json 结尾的"},
+     "acceptance": {"type": "string", "minLength": 1, "description": "验收条件：怎样算这一步做完、做对（能看文件或数字判）"},
+     "estimate": {
+      "type": "object", "additionalProperties": false, "required": ["platform", "gpu_hours", "cost"],
+      "properties": {
+       "platform": {"type": "string", "minLength": 1, "description": "本机 / Colab / Kaggle / AutoDL …"},
+       "gpu_hours": {"type": "number", "minimum": 0},
+       "cost": {"type": "string", "minLength": 1, "description": "预计费用，如 0、¥12、$3；有金额大于 0 的必须 spend=是"}
+      }
+     },
+     "spend": {"enum": ["是", "否"], "description": "是否花钱：是 = 执行前停下等人确认"},
+     "holdout": {"enum": ["是", "否"], "description": "是否碰评测 / 留出数据：是 = 之前必须有已完成的预登记冻结步；每轮只评一次；这一步不自动返工"},
+     "test": {"type": "string", "pattern": "^$|^tests/[\\w./-]+\\.py$",
+              "description": "本机检查用：实验目录下 tests/ 里的测试脚本（用主仓库 venv 跑）；不跑测试写空串"}
+    }
+   }
+  }
+ }
+}

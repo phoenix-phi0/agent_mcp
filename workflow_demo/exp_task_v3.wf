@@ -1,0 +1,258 @@
+# 实验任务流程 v3（入口 run_exp_task_v3.zs）：调度循环，做到任务做完为止。
+# 规划（EXP_PLANNER，格式 exp_plan）只列提纲（编号、假设、大致步骤），「确认 之后」停下让人看一眼。
+# 然后循环，分两层调度（都用格式 exp_next）：
+#   总调度（{dispatcher}，默认 EXP_DISPATCHER，Fable）看需求、提纲、已定口径 rulings、做完的子任务 done，决定下一件事；
+#     派活时分简单 / 复杂：简单的直接按下面的「派活」执行；复杂的成为父任务 sub，交二级调度；
+#   二级调度（{subplanner}，默认 EXP_PLANNER，sonnet@high）把父任务拆成子任务一件件派（都按简单执行），
+#   两层调度派给工程师的子任务都按难度配卡（nx.agent）：EXP_ENGINEER_LITE（haiku）/ EXP_ENGINEER（sonnet@high）/ EXP_ENGINEER_SENIOR（opus@high），不写用 EXP_ENGINEER；
+#     完成时交「子目标验收」（ACCEPTOR 按父任务的完成标准判，不过意见交回二级调度，连着 3 次不过就交回总调度）；
+#     做不了、要越权（预登记冻结、判线、碰留出数据只能由总调度派，二级派了流程直接拦下交回）或要人拍板就上报给总调度。
+#   派活 → 和 v2 一样的机器关口：执行前检查（预登记、留出集每轮一次、标了不花钱却有费用）→ 花钱的先确认
+#          → 按类型交工程师 / 取回员 / 本机测试 / 人 → 执行后检查（输出在不在、凭证、冻结哈希、判线复算）
+#          → 预登记冻结、判线、碰留出数据、或调度要求 verify 的子任务，交独立验收（ACCEPTOR，把握低换 ACCEPTOR_SENIOR，抽查依据）
+#          → 结果（含没过的地方）记进 done，回到调度；没过不自动返工，由调度看了再决定下一件
+#          → 连续 5 件没过：ACCEPTOR_SENIOR 看卡在哪、给办法（记进 rulings）；它也定不了才问人
+#   问人 → 停下等人拍板，记进 rulings；人写无法完成就收尾
+#   完成 → 整体验收（ACCEPTOR_SENIOR：需求回答了没有、数字和文件对不对得上）；过了收尾，不过就把意见交回调度接着做；
+#          连续 3 次不过才问人
+# 循环没有固定轮数，只受引擎单条跳转 1000 次的硬上限保护；花钱、留出集、预登记这些关口仍由机器硬查。
+# 收尾、总表、报告和 v1 / v2 相同。运行中途别改本文件（每次推进都按当前脚本回放）；要改就另起新文件。
+清空 frozen
+清空 holdouts
+清空 done
+清空 halt
+清空 rulings
+清空 fails
+清空 fins
+清空 feedback
+清空 sub
+清空 subfb
+清空 subfins
+规划
+    任务 实验需求：{content}。实验目录是 work/{project}（当前目录，只读）：先读 README、已有的预登记和结果、EXPERIMENTS.jsonl（用过的实验编号）、RULINGS.md（如有）。按技能「实验步骤清单」列这一轮的提纲：编号、需求摘要、假设，steps 写大致的步骤（后面由调度一件件派，可以按实际情况改）。预算：{budget}。只列，不执行
+    角色 {planner 或 EXP_PLANNER}
+    格式 exp_plan
+    确认 之后
+    记录 plan
+标记:loop
+如果 halt.0 为空
+    清空 cur
+    清空 bad
+    清空 acc
+    清空 r
+    清空 sp
+    如果 sub.0 为空
+        调度
+            任务 你是实验 {plan.id} 的总调度（技能「调度怎么派活」）。需求原文：{content}。预算：{budget}。参考文本 plan 是提纲（可以偏离，按实际情况来），done 是已经做的子任务（按先后，含结果、机器检查、验收和没过的地方 bad），rulings 是本轮已定的口径（以它为准），prereg 是已冻结的预登记，holdouts 是碰过的留出数据，feedback 是整体验收没过时的意见。决定下一件事：派活就给一个子任务 step 并判断复杂度 complexity（简单 = 工程师一次做完；复杂 = 交二级调度拆，写清目标和整段的完成标准；预登记冻结、花钱的提交、碰留出数据的评测、判线只能是简单、由你亲自派）；简单的再按难度配卡 agent：EXP_ENGINEER_LITE（haiku，便宜）做照现成脚本跑、照抄数字、改一两处参数、核对文件，EXP_ENGINEER（sonnet）做一般的写脚本加冒烟、提交、汇总，EXP_ENGINEER_SENIOR（opus，贵）做跨多个脚本的改动、评测/训练代码正确性、泄漏与口径细节、疑难失败；上一件因为能力不够没过就升一档（字段同实验步骤清单的一步；一件可以包含写代码、冒烟、修到冒烟通过；花钱的提交、预登记冻结、碰留出数据的评测、判线各自单独一件；判线和碰留出数据之前必须已有预登记冻结；留出数据每轮只评一次、评过不能再评；花钱的标 spend=是）。上一件没过就看 bad 决定是改了再做、换个做法还是问人。只有遇到要改已冻结的预登记、超出预算、需求和预登记互相矛盾、或 rulings 和需求都定不了的取舍时才问人。需求已经回答了（判线做完、报告要的数字都在 done 里），或者确定答不了，就写完成和结论。实验目录 work/{project}，只读；不写凭证
+            角色 {dispatcher 或 EXP_DISPATCHER}
+            文本 plan done rulings prereg=frozen holdouts feedback
+            格式 exp_next
+            记录 nx
+    如果 sub.0 不为空
+        二级调度
+            任务 你是实验 {plan.id} 的二级调度。父任务是参考文本 parent（目标在 detail，完成标准：{sub.0.acceptance}），总调度为什么派它见 why。需求原文：{content}。预算：{budget}。把父任务拆成子任务一件件派：每次派一件（step，字段同实验步骤清单的一步，工程师一次做完并自测；花钱的标 spend=是），并按难度配卡 agent（EXP_ENGINEER_LITE 便宜档做机械活、EXP_ENGINEER 做一般活、EXP_ENGINEER_SENIOR 做难活；没过且像是能力不够就升一档），看 done 里上一件的结果（bad 是没过的地方）再决定下一件。父任务的完成标准都满足了就写完成和结论（会有独立验收按完成标准判，没过的意见在 parent_feedback）。预登记冻结、判线、碰留出数据的评测不归你派；做不了、要越权、或者要人拍板，就写上报并在 why 写清原因，交回总调度。rulings 是本轮已定的口径（以它为准）。实验目录 work/{project}，只读；不写凭证
+            角色 {subplanner 或 EXP_PLANNER}
+            文本 parent=sub.0 why=sub.1 done rulings prereg=frozen parent_feedback=subfb plan
+            格式 exp_next
+            记录 nx
+    如果 nx.action == 上报 且 sub.0 不为空
+        存储 done name=sub.0.name type=sub.0.type parent=sub.0 escalated=nx
+        清空 sub
+        清空 subfb
+        清空 subfins
+        跳转 loop 最大 1000
+    如果 nx.action == 派活 且 nx.complexity == 复杂 且 sub.0 为空 且 nx.step.holdout != 是 且 nx.step.type != 判线 且 nx.step.type != 预登记冻结
+        存储 sub nx.step
+        存储 sub nx.why
+        存储 done name=nx.step.name type=nx.step.type split=nx
+        跳转 loop 最大 1000
+    如果 nx.action == 问人
+        问人
+            任务 实验 {plan.id} 的调度要人拍板：{nx.question}。参考文本 next 是调度的判断，done 是已做的子任务。按 exp_step 交：status 写完成就接着做（决定写进 summary，会记进已定口径），写无法完成就到此停下、直接收尾
+            角色 HUMAN
+            文本 next=nx done rulings plan_id=plan.id
+            格式 exp_step
+            记录 ha
+        存储 rulings asked=nx.question human=ha
+        如果 ha.status != 完成
+            存储 halt step=nx.question why=ha.summary
+        如果 halt.0 为空
+            跳转 loop 最大 1000
+    如果 nx.action == 派活
+        存储 cur nx.step
+        如果 sub.0 不为空 且 (cur.0.holdout == 是 或 cur.0.type == 判线 或 cur.0.type == 预登记冻结)
+            存储 done name=cur.0.name type=cur.0.type parent=sub.0 refused=cur.0
+            清空 sub
+            清空 subfb
+            清空 subfins
+            跳转 loop 最大 1000
+        执行前检查
+            指令 exp_check stage=before dir={dir} step={cur.0} frozen={frozen} holdouts={holdouts} round={plan.id}
+            格式 exp_check
+            记录 pre
+        如果 cur.0.spend == 是
+            花钱确认
+                任务 实验 {plan.id} 的这一步要花钱，执行前要人确认：「{cur.0.name}」（{cur.0.type}），预计 {cur.0.estimate.platform}、GPU {cur.0.estimate.gpu_hours} 小时、费用 {cur.0.estimate.cost}。预算：{budget}。参考文本 step 是这一步。同意就执行；不同意这一步不做，直接写实验总表收尾
+                角色 HUMAN
+                文本 step=cur.0 plan_id=plan.id
+                格式 exp_spend
+                记录 sp
+            存储 rulings step=cur.0.name spend=sp
+            如果 sp.decide == 不同意
+                存储 halt step=cur.0.name why=sp.note
+        如果 halt.0 为空
+            如果 cur.0.type != 本机检查 且 cur.0.type != 监控取回 且 cur.0.type != 人工决定
+                执行
+                    任务 实验 {plan.id} 的一件子任务：「{cur.0.name}」（{cur.0.type}）。按参考文本 step 的 detail 做，产出 step.outputs 里的文件（相对实验目录），做完的标准：{cur.0.acceptance}。实验目录 work/{project} 就是当前目录。需求原文：{content}。参考文本 next 是调度为什么派这件，done 是前面做过的子任务（含没过的地方），rulings 是本轮已定的口径（和 detail 字面不一致时以它为准），prereg 是已冻结的预登记（判线只按它的 formula 算），spend 不为空时是人对这件花钱的确认（同意了就在上限内直接提交，不要再停下等确认）。写代码类的活自己跑冒烟、修到通过再交。只做这一件；不打印、不写入任何凭证
+                    角色 {nx.agent 或 EXP_ENGINEER}
+                    文本 step=cur.0 next=nx prereg=frozen done rulings plan_id=plan.id spend=sp
+                    格式 exp_step
+                    记录 r
+            如果 cur.0.type == 监控取回
+                监控取回
+                    任务 实验 {plan.id} 的一件子任务：「{cur.0.name}」（监控取回）。等前面提交的远端任务跑完（平台、任务号见参考文本 done），用同一个任务号取回结果文件，不重新提交；产出 step.outputs，做完的标准：{cur.0.acceptance}。参考文本 rulings 是本轮已定的口径。不打印凭证
+                    角色 {fetcher 或 EXP_FETCHER}
+                    文本 step=cur.0 prereg=frozen done rulings plan_id=plan.id
+                    格式 exp_step
+                    记录 r
+            如果 cur.0.type == 人工决定
+                人工决定
+                    任务 实验 {plan.id} 要人拍板：「{cur.0.name}」。{cur.0.detail}。参考文本 step 是这一件，done 是前面做过的子任务。按 exp_step 交：status 写完成就往下走（决定写进 summary，会记进已定口径），写无法完成就到此停下、直接收尾
+                    角色 HUMAN
+                    文本 step=cur.0 done rulings plan_id=plan.id
+                    格式 exp_step
+                    记录 r
+                存储 rulings step=cur.0.name decision=r
+                如果 r.status != 完成
+                    存储 halt step=cur.0.name why=r.summary
+        如果 halt.0 为空
+            如果 cur.0.type == 本机检查 且 cur.0.test 不为空
+                本机测试
+                    指令 dir_test dir={dir} path={cur.0.test}
+                    记录 r
+            执行后检查
+                指令 exp_check stage=after dir={dir} step={cur.0} frozen={frozen} holdouts={holdouts} round={plan.id} result={r}
+                格式 exp_check
+                记录 post
+            如果 cur.0.holdout == 是
+                存储 holdouts post.data.holdout
+            如果 post.状态 == 失败 且 cur.0.type != 人工决定
+                存储 bad post.data
+            如果 post.状态 == 成功 且 cur.0.type != 本机检查 且 cur.0.type != 人工决定 且 (nx.verify == 是 或 cur.0.holdout == 是 或 cur.0.type == 判线 或 cur.0.type == 预登记冻结)
+                验收
+                    任务 按这件子任务的完成标准验收：{cur.0.acceptance}。另外必查：step.outputs 里的文件都在、内容和结果说的一致（参考文本 check 是机器检查的结果）。参考文本 step 是这件子任务，result 是交的结果，prereg 是已冻结的预登记，done 是前面做过的子任务，rulings 是本轮已定的口径（和字面不一致时以它为准）。需求原文：{content}。判不满足只限违反完成标准或 detail；写不清、有两种理解时先用 rulings 和需求原文定，定不了才判需裁决并写 question。实验目录 work/{project}，只读，不跑花钱或碰留出数据的命令
+                    角色 {acceptor 或 ACCEPTOR}
+                    文本 step=cur.0 result=r check=post.data prereg=frozen done rulings
+                    格式 accept_check
+                    记录 acc
+                如果 acc.把握 == 低
+                    升档验收
+                        任务 上一位验收员把握低，你来重判（参考文本 previous 是它的结果，只当线索）。完成标准：{cur.0.acceptance}。另外必查：step.outputs 里的文件都在、和结果说的一致。rulings 是本轮已定的口径。写不清时先用 rulings 定，定不了才判需裁决并写 question。实验目录 work/{project}，只读
+                        角色 ACCEPTOR_SENIOR
+                        文本 step=cur.0 result=r check=post.data prereg=frozen done rulings previous=acc
+                        格式 accept_check
+                        记录 acc
+                抽查依据
+                    指令 check_evidence dir={dir} record={acc}
+                    记录 ev
+                如果 ev.状态 == 失败
+                    依据重判
+                        任务 验收结果里有依据对不上文件（参考文本 evidence 的 bad 列出了哪几条），按同一条完成标准重判，对不上的自己重新找文件写依据：{cur.0.acceptance}。rulings 是本轮已定的口径。实验目录 work/{project}，只读
+                        角色 ACCEPTOR_SENIOR
+                        文本 step=cur.0 result=r check=post.data previous=acc evidence=ev.data rulings
+                        格式 accept_check
+                        记录 acc
+                如果 acc.decide != 通过
+                    存储 bad acc
+            如果 cur.0.type == 预登记冻结 且 post.状态 == 成功 且 bad.0 为空
+                存储 frozen post.data.prereg
+            存储 done name=cur.0.name type=cur.0.type step=cur.0 result=r check=post.data review=acc bad=bad parent=sub
+            如果 bad.0 为空
+                清空 fails
+            如果 bad.0 不为空
+                存储 fails cur.0.name
+            如果 fails.4 不为空
+                卡住裁决
+                    任务 实验 {plan.id} 连着 5 件子任务没过（参考文本 done 的最后几条，bad 是没过的地方）。需求原文：{content}。看卡在哪：能定的口径就定下来（写进 summary，会记进已定口径），给出接下来怎么做（task）并判需修改；只是记录类小毛病、其实已经满足就判通过；只有要改预登记、超出预算、需求和预登记互相矛盾、或者证据查不清时才判需裁决并写 question。实验目录 work/{project}，只读
+                    角色 ACCEPTOR_SENIOR
+                    文本 done rulings prereg=frozen plan
+                    格式 accept_check
+                    记录 sj
+                存储 rulings stuck=sj
+                清空 fails
+                如果 sj.decide == 需裁决
+                    卡住问人
+                        任务 实验 {plan.id} 卡住了，高档裁决也定不了（参考文本 ruling 是它的结果和 question）。按 exp_step 交：status 写完成就接着做（决定写进 summary，会记进已定口径），写无法完成就到此停下、直接收尾
+                        角色 HUMAN
+                        文本 ruling=sj done rulings plan_id=plan.id
+                        格式 exp_step
+                        记录 ha
+                    存储 rulings human=ha
+                    如果 ha.status != 完成
+                        存储 halt step=cur.0.name why=ha.summary
+        如果 halt.0 为空
+            跳转 loop 最大 1000
+    如果 nx.action == 完成 且 sub.0 不为空
+        子目标验收
+            任务 二级调度说父任务做完了（参考文本 next 的 conclusion）。按父任务的完成标准验收：{sub.0.acceptance}。参考文本 parent 是父任务，done 是做过的子任务（数字照抄的结果文件可以打开核对），rulings 是本轮已定的口径（以它为准）。需求原文：{content}。判不满足只限违反完成标准或父任务 detail；写不清时先用 rulings 和需求原文定，定不了才判需裁决并写 question。实验目录 work/{project}，只读，不跑花钱或碰留出数据的命令
+            角色 {acceptor 或 ACCEPTOR}
+            文本 parent=sub.0 next=nx done rulings prereg=frozen
+            格式 accept_check
+            记录 pacc
+        如果 pacc.decide == 通过
+            存储 done name=sub.0.name type=sub.0.type parent=sub.0 finished=nx review=pacc
+            清空 sub
+            清空 subfb
+            清空 subfins
+        如果 pacc.decide != 通过
+            存储 subfb pacc
+            存储 subfins pacc.summary
+        如果 subfins.2 不为空
+            存储 done name=sub.0.name type=sub.0.type parent=sub.0 escalated=pacc
+            清空 sub
+            清空 subfb
+            清空 subfins
+        跳转 loop 最大 1000
+    如果 nx.action == 完成 且 sub.0 为空
+        整体验收
+            任务 实验 {plan.id} 的调度说需求已经回答了（参考文本 next 的 conclusion）。需求原文：{content}。假设：{plan.hypothesis}。核对：需求要回答的问题都有答案；判线是按已冻结预登记的公式算的、数字和 done 里的结果文件对得上；留出数据每轮只评了一次；没有该做没做的关键步骤。rulings 是本轮已定的口径（以它为准）。都满足判通过；缺什么判需修改并写 task（会交回调度接着做）；只有要改预登记或需求和预登记矛盾时才判需裁决。实验目录 work/{project}，只读，不跑花钱或碰留出数据的命令
+            角色 ACCEPTOR_SENIOR
+            文本 next=nx plan done rulings prereg=frozen holdouts
+            格式 accept_check
+            记录 fin
+        如果 fin.decide != 通过
+            存储 feedback fin
+            存储 fins fin.summary
+            如果 fins.2 不为空
+                整体问人
+                    任务 实验 {plan.id} 整体验收连着 3 次没过（参考文本 feedback 是各次意见）。请人判：按 exp_step 交，status 写完成就按你写在 summary 里的口径接着做（会记进已定口径），写无法完成就到此停下、直接收尾
+                    角色 HUMAN
+                    文本 feedback next=nx done rulings plan_id=plan.id
+                    格式 exp_step
+                    记录 ha
+                存储 rulings human=ha
+                清空 fins
+                如果 ha.status != 完成
+                    存储 halt step=plan.id why=ha.summary
+            如果 halt.0 为空
+                跳转 loop 最大 1000
+收尾
+    任务 实验 {plan.id} 这一轮跑完了（或中途停了，参考文本 halt 写了停在哪、为什么）。按参考文本写实验总表的一条（格式 exp_ledger）：plan 是提纲，done 是做过的子任务（数字照抄），prereg 是冻结的预登记，holdouts 是碰过留出数据的子任务，rulings 是本轮定下的口径。状态：做完是完成，停下了是中止；结论写判线结果（过线 / 不过线和数值）或为什么没有结论。再给 1 到 5 条下一步建议（下一轮需求或会议议题，能直接当 content / topic 用）。实验目录 work/{project}，只读；不写凭证
+    角色 {planner 或 EXP_PLANNER}
+    文本 plan done prereg=frozen holdouts halt rulings
+    格式 exp_ledger
+    记录 ledger
+总表查凭证
+    指令 exp_check stage=text dir={dir} result={ledger}
+    格式 exp_check
+    记录 lc
+写报告
+    任务 按参考文本写这一轮实验的汇总报告（种类 汇总报告）：需求和假设、做了哪些子任务和结果、定下了哪些口径、预登记和判线、留出集评了几次、耗费、结论、下一步建议；停下了就写停在哪、为什么。只写参考文本里有的事，数字照抄
+    角色 {scribe 或 SCRIBE}
+    文本 plan done ledger prereg=frozen holdouts halt rulings
+    格式 record_note
+    记录 report
+报告查凭证
+    指令 exp_check stage=text dir={dir} result={report}
+    格式 exp_check
+    记录 rc
