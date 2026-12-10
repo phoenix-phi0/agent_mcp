@@ -76,7 +76,7 @@
             记录 nx
     如果 sub.0 不为空
         二级调度
-            任务 你是实验 {plan.id} 的二级调度。父任务是参考文本 parent（目标在 detail，完成标准：{sub.0.acceptance}），总调度为什么派它见 why。需求原文：{content}。预算：{budget}。把父任务拆成子任务一件件派：每次派一件（step，字段同实验步骤清单的一步，工程师一次做完并自测；花钱的标 spend=是；提交运行由 exprun 指令执行，要求同总调度：带 job_spec，jobs/<job>/job_spec.json 和 requirements.lock 已写好、预登记已冻结），并按难度配卡 agent（EXP_ENGINEER_LITE 便宜档做机械活、EXP_ENGINEER 做一般活、EXP_ENGINEER_SENIOR 做难活；没过且像是能力不够就升一档），看 done 里上一件的结果（bad 是没过的地方）再决定下一件。父任务的完成标准都满足了就写完成和结论（会有独立验收按完成标准判，没过的意见在 parent_feedback）。预登记冻结、花钱的提交（提交运行或 spend=是，要人确认花钱、由 exprun 提交）、判线、碰留出数据的评测不归你派，派了流程会直接拦下交回总调度；做不了、要越权、或者要人拍板，就写上报并在 why 写清原因，交回总调度。rulings 是本轮已定的口径（以它为准）。实验目录 work/{project}，只读；不写凭证
+            任务 你是实验 {plan.id} 的二级调度。父任务是参考文本 parent（目标在 detail，完成标准：{sub.0.acceptance}），总调度为什么派它见 why。需求原文：{content}。预算：{budget}。把父任务拆成子任务一件件派：每次派一件（step，字段同实验步骤清单的一步，工程师一次做完并自测），并按难度配卡 agent（EXP_ENGINEER_LITE 便宜档做机械活、EXP_ENGINEER 做一般活、EXP_ENGINEER_SENIOR 做难活；没过且像是能力不够就升一档），看 done 里上一件的结果（bad 是没过的地方）再决定下一件。父任务的完成标准都满足了就写完成和结论（会有独立验收按完成标准判，没过的意见在 parent_feedback）。预登记冻结、花钱的提交（提交运行或 spend=是，要人确认花钱、由 exprun 提交）、判线、碰留出数据的评测不归你派，派了流程会直接拦下交回总调度；做不了、要越权、或者要人拍板，就写上报并在 why 写清原因，交回总调度。rulings 是本轮已定的口径（以它为准）。实验目录 work/{project}，只读；不写凭证
             角色 {subplanner 或 EXP_PLANNER}
             文本 parent=sub.0 why=sub.1 done rulings prereg=frozen parent_feedback=subfb plan
             格式 exp_next_v4
@@ -87,7 +87,7 @@
         清空 subfb
         清空 subfins
         跳转 loop 最大 1000
-    如果 nx.action == 派活 且 nx.complexity == 复杂 且 sub.0 为空 且 nx.step.holdout != 是 且 nx.step.type != 判线 且 nx.step.type != 预登记冻结
+    如果 nx.action == 派活 且 nx.complexity == 复杂 且 sub.0 为空 且 nx.step.holdout != 是 且 nx.step.type != 判线 且 nx.step.type != 预登记冻结 且 nx.step.type != 提交运行 且 nx.step.spend != 是
         存储 sub nx.step
         存储 sub nx.why
         存储 done name=nx.step.name type=nx.step.type split=nx

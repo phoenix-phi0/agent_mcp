@@ -171,6 +171,53 @@ def _reachable(
     return visited
 
 
+def _nodes_on_paths_to_targets(
+    nodes: dict[str, dict],
+    starts: list[str],
+    targets: set[str],
+) -> set[str]:
+    """各起点到终点上可能出现的全部节点（路径是简单路径、不穿过其他终点）。
+    对每个起点 s：从 s 正向可达（终点只收不展开、不回到 s）与能反向到达某终点（不穿过终点、不经过 s）
+    的节点取交集，再并上 s。两次 BFS，多项式时间。
+    不枚举简单路径：「过某节点的简单路径是否存在」在一般有向图上是 NP 难，这里按「s 不能重入」
+    这一最主要的环约束剪枝，仍是保守的（可能多报，不会漏报：任何简单路径上的节点都在结果里）。"""
+    preds: dict[str, list[str]] = {nid: [] for nid in nodes}
+    for nid, info in nodes.items():
+        for nxt in info["next"]:
+            preds[nxt].append(nid)
+
+    result: set[str] = set()
+    for s in dict.fromkeys(starts):
+        if s in targets:
+            result.add(s)
+            continue
+        forward = {s}
+        queue: deque[str] = deque([s])
+        while queue:
+            cur = queue.popleft()
+            if cur in targets:
+                continue
+            for nxt in nodes[cur]["next"]:
+                if nxt != s and nxt not in forward:
+                    forward.add(nxt)
+                    queue.append(nxt)
+
+        backward = {t for t in targets if t in nodes}
+        queue = deque(backward)
+        while queue:
+            cur = queue.popleft()
+            for prev in preds[cur]:
+                if prev == s or prev in backward or prev in targets:
+                    continue
+                backward.add(prev)
+                queue.append(prev)
+
+        both = forward & backward
+        if both & targets:
+            result |= both | {s}
+    return result
+
+
 def _nodes_with_command(nodes: dict[str, dict], cmd: str) -> list[str]:
     return [nid for nid, info in nodes.items() if info["command"] == cmd]
 
@@ -284,28 +331,37 @@ def test_v4_submit_to_fetch_simple_paths_are_commands_only(v4_cfg):
     fetches = set(_nodes_with_command(nodes, "exprun_fetch"))
     assert submits and fetches
 
-    paths_to_fetch: list[list[str]] = []
+    on_paths = _nodes_on_paths_to_targets(nodes, submits, fetches)
+    assert on_paths & fetches, "从 exprun_submit 到 exprun_fetch 至少应有一条路径"
+    non_cmd = sorted(nid for nid in on_paths if nodes[nid]["kind"] != "command")
+    assert not non_cmd, f"submit 到 fetch 路径存在非指令节点：{non_cmd}"
 
-    def dfs(cur: str, path: list[str], visited: set[str]) -> None:
-        if cur in fetches:
-            paths_to_fetch.append(list(path))
-            return
-        for nxt in nodes[cur]["next"]:
-            if nxt in visited:
-                continue
-            visited.add(nxt)
-            path.append(nxt)
-            dfs(nxt, path, visited)
-            path.pop()
-            visited.remove(nxt)
 
-    for s in submits:
-        dfs(s, [s], {s})
+def test_nodes_on_paths_to_targets_catches_model_node_between_submit_and_fetch():
+    # 反例：submit -> 模型节点 -> fetch，另有一条纯指令分支；检查必须报出模型节点
+    nodes = {
+        "s": {"kind": "command", "next": ["a", "m", "d"]},
+        "a": {"kind": "command", "next": ["f"]},
+        "m": {"kind": "task", "next": ["f"]},
+        "f": {"kind": "command", "next": ["x"]},
+        "x": {"kind": "task", "next": []},  # fetch 之后的节点不在路径上
+        "d": {"kind": "task", "next": []},  # 不通往 fetch 的分支
+    }
+    on_paths = _nodes_on_paths_to_targets(nodes, ["s"], {"f"})
+    assert on_paths == {"s", "a", "m", "f"}
+    assert [n for n in on_paths if nodes[n]["kind"] != "command"] == ["m"]
 
-    assert paths_to_fetch, "从 exprun_submit 到 exprun_fetch 至少应有一条简单路径"
-    for p in paths_to_fetch:
-        non_cmd = [nid for nid in p if nodes[nid]["kind"] != "command"]
-        assert not non_cmd, f"submit 到 fetch 路径存在非指令节点：{non_cmd}"
+
+def test_nodes_on_paths_to_targets_handles_cycles_and_stops_at_other_fetch():
+    nodes = {
+        "s": {"kind": "command", "next": ["a"]},
+        "a": {"kind": "command", "next": ["s", "f1"]},  # 环 a -> s
+        "f1": {"kind": "command", "next": ["m"]},
+        "m": {"kind": "task", "next": ["f2"]},  # 经过 f1 之后才到 f2，不算 submit 到 fetch 的路径
+        "f2": {"kind": "command", "next": []},
+    }
+    assert _nodes_on_paths_to_targets(nodes, ["s"], {"f1", "f2"}) == {"s", "a", "f1"}
+    assert _nodes_on_paths_to_targets(nodes, ["s"], {"zz"}) == set()
 
 
 def test_v4_exprun_commands_in_workflow_allow_and_v4_formats_only(v4_cfg):
