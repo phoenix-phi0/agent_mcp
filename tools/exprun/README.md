@@ -61,6 +61,7 @@ python3 -m venv .venv
 - **对本项目的影响（命令渲染规则）**：
   - `devtools/cmdtable.py` 渲染临时命令表时须遵循 `shlex.quote` + 缺省值填充 + `format_map` 规则。
   - 由于 `cmd.py` 没有 `float` 类型，费用上限（`cost_cap_cny`）与重试次数等不作为命令表参数，由内核直接从 `trace` 与 `job_spec` 读取；`exprun_` 表项参数名须与 `exp_task_v4.wf` 传参严格对应。
+  - **单次花费默认上限（人定 2026-12-10）**：人在 `exp_spend_v4` 里选「同意」时 `cost_cap_cny` 可不写（缺失或 null），`confirm` 按 `config.DEFAULT_COST_CAP_CNY = 10` 元在账本预留；人可显式写 `cost_cap_cny` 覆盖（须 > 0），仍不得超过硬上限 `config.HARD_CAP_CNY = 1000`，超出报 `COST_CAP_INVALID`（`over_cap`）。
 
 ### 4. `_stamp` 时间精度
 
@@ -79,7 +80,7 @@ python3 -m venv .venv
 1. **CODES 名字与错误码矩阵**
    - **决议原文位置**：`20261210-095049-meeting_workflow.json` `events[27].result.speech`（【2 错误码矩阵与锁顺序，定稿建议】）及 `20261210-100858-meeting_workflow.json` `events[21].result.decision`（第二节状态汇报类、第三节 `CONFIRM_INVALID`）。
    - **决议原文要点**：使用 `E_ARGS`、`E_STATE_BUSY`、`E_NO_JOB`、`E_JOB_EXISTS`、`E_FORBIDDEN_FILE`、`E_PREREG_HASH`、`E_DUP_REMOTE`、`E_SHA_MISMATCH`、`E_PREFLIGHT_*`、`E_DEP_LOCK`、`E_COST_CAP`、`E_NO_CAPACITY` 等 `E_*` 命名及 `CONFIRM_INVALID`；状态汇报类提及 `RUNNING`、`PARTIAL`、`OVERDUE`、`COST_LIMIT_EXCEEDED`、`FINISHED`。
-   - **本约定写法**：`exprun/errors.py` 采用 27 个语义化错误码（`OK`、`PARTIAL`、`USAGE`、`INPUT_INVALID`、`INTERNAL`、`STATE_DIR_INVALID`、`LOCK_BUSY`、`JOB_NOT_FOUND`、`JOB_STATE_CONFLICT`、`MANIFEST_FORBIDDEN`、`MANIFEST_HOLDOUT_BLOCKED`、`MANIFEST_PATH_ESCAPE`、`MANIFEST_ARCHIVE_UNREADABLE`、`MANIFEST_MISMATCH`、`PREREG_REQUIRED`、`PREREG_SHA_MISMATCH`、`PREREG_SCOPE_VIOLATION`、`SPEC_INVALID`、`PREFLIGHT_FAILED`、`PREFLIGHT_STALE`、`TRACE_INVALID`、`SPEND_NOT_APPROVED`、`COST_CAP_INVALID`、`SPEND_ALREADY_USED`、`PLATFORM_UNSUPPORTED`、`PLATFORM_ERROR`、`FETCH_FAILED`），不使用 `E_*` 或 `CONFIRM_INVALID`；错误先后顺序按约定 `conventions` 矩阵执行。
+   - **本约定写法**：`exprun/errors.py` 采用 27 个语义化错误码（`OK`、`PARTIAL`、`USAGE`、`INPUT_INVALID`、`INTERNAL`、`STATE_DIR_INVALID`、`LOCK_BUSY`、`JOB_NOT_FOUND`、`JOB_STATE_CONFLICT`、`MANIFEST_FORBIDDEN`、`MANIFEST_HOLDOUT_BLOCKED`、`MANIFEST_PATH_ESCAPE`、`MANIFEST_ARCHIVE_UNREADABLE`、`MANIFEST_MISMATCH`、`PREREG_REQUIRED`、`PREREG_SHA_MISMATCH`、`PREREG_SCOPE_VIOLATION`、`SPEC_INVALID`、`PREFLIGHT_FAILED`、`PREFLIGHT_STALE`、`TRACE_INVALID`、`SPEND_NOT_APPROVED`、`COST_CAP_INVALID`、`SPEND_ALREADY_USED`、`PLATFORM_UNSUPPORTED`、`PLATFORM_ERROR`、`FETCH_FAILED`；费用兜底另增 `PRICE_UNKNOWN`、`COST_LIMIT_EXCEEDED`，共 29 个，见「花钱确认与费用兜底」一节），不使用 `E_*` 或 `CONFIRM_INVALID`；错误先后顺序按约定 `conventions` 矩阵执行。
 
 2. **入口位置与 state 目录位置**
    - **决议原文位置**：`20261210-100858-meeting_workflow.json` `events[21].result.decision`（第一节「沿用上一场已定」、第五节「拆分与合并闸」）。
@@ -118,6 +119,31 @@ python3 -m venv .venv
    - 本模块（`workflow/exp_task_v4.wf`、`devtools/wfcheck.py`、`tests/test_workflow_static.py`、`README.md`）按当前约定与既有裁决实现，除上述第 1~7 条均已裁决按原约定执行的差异外，无新增差异。
 
 以上差异已由架构师裁决按原约定执行（第 1~7 条均已裁决按原约定执行）。
+
+---
+
+## 花钱确认与费用兜底
+
+依据会议 `20261210-100858` 决议第三节「花钱确认 / 费用兜底」：人确认一次给一个预算 `cost_cap_cny`（不写按 `config.DEFAULT_COST_CAP_CNY = 10` 元）；确认后提交、重试、监控、取回自动跑，累计花费到上限就停。实现在 `exprun/cost.py`，常量在 `exprun/config.py`。
+
+- **单价（元/小时，`cost.price_cny_per_hour`）**：
+  - `job_spec.resources.price_cny_per_hour` 显式给价优先（>= 0；付费平台须 > 0）。AutoDL 必须写；Colab 写了就覆盖表价。
+  - 没写时：`kaggle`（及本地假平台 `stub`）按 0 元；`colab` 按 `config.COLAB_CU_PER_HOUR[resources.gpu] × config.CNY_PER_CU`。`CNY_PER_CU = 0.7`（人定 2026-12-10）；表里只有 `L4 = 3.2` CU/小时（本项目实测 R1 种子 0 共 18.70 CU / 6.04 h ≈ 3.10、种子 29 约 15.77 CU / 5.64 h ≈ 2.80，取偏高值），L4 单价 2.24 元/小时，其他 GPU 不给默认值。
+  - Colab 必须写 `resources.gpu`（缺了报 `SPEC_INVALID`）；算不出单价报 **`PRICE_UNKNOWN`**（`action=fix_input`），`preflight` 时就拒绝，不落 `preflight.json`；`submit` 时再算一遍（`action=stop`）。
+  - 价格与 GPU 放在 `resources` 里（`job_spec` 顶层字段不变，与 `exp_next_v4` 的 `step.job_spec` 保持等价），取值校验在 `exprun/cost.py`，`job_spec.schema.json` 的 `resources.description` 同步说明。
+- **提交时的最长运行时长（`cost.plan_attempt`）**：本次尝试允许秒数 = `min(max_hours × 3600, (cost_cap − 本次确认下已花) ÷ 单价)`，向下取整；免费平台只受 `max_hours` 限制。按预算算出的秒数低于 `config.MIN_RUN_SECONDS = 600` 就拒绝提交，报 **`COST_LIMIT_EXCEEDED`**（`action=stop`，状态与账本不动）。例：默认 10 元、L4 → `floor(10 ÷ 2.24 × 3600) = 16071` 秒 ≈ 4.46 小时。
+  - 这个秒数作为 `max_seconds` 传给平台 `submit`（`Platform.submit(..., max_seconds=)`），并记进 job 记录（`max_seconds`、`price_cny_per_hour`、`allowed_cny`、`cost_cap_cny`、`started_ts`）和账本条目的 `attempts[]`（每次尝试一条：`attempt`、`max_seconds`、`allowed_cny`、`actual_cny`、`elapsed_seconds`）。
+  - 「本次确认下已花」= 该账本条目下其余尝试的 `actual_cny`（未落定的按 `allowed_cny` 保守计）。`retry` 重新提交前，平台上查不到的上一次尝试按 0 元落定。
+  - 不变量：同一确认下各尝试计入花费之和 ≤ `cost_cap`；`ledger.record_attempt` 在账本锁内复核，超了报 `COST_LIMIT_EXCEEDED`、不写账本。
+- **运行中的费用硬闸（`status` / `watch`）**：`RUNNING` 时按「已运行时长 × 单价」估当前花费（时长取本机自提交起的时长与平台报告的 `elapsed_seconds` 中较大值），达到本次 `allowed_cny` 时返回 **`COST_LIMIT_EXCEEDED`**、`action=stop`；`detail` 用 `job_state` 而不是 `state`（流程按 `detail.state == RUNNING` 绕圈，带了会一直绕）。`status`/`watch` 本身不停机，由流程调 `exprun_stop`；`stop` 照决议不经 `confirm` 和预算检查。未超时 `status` 的 `detail.cost` 给出费用快照。免费平台不设这道闸。
+- **实际花费入账**：`status` 看到终态（`DONE`/`FAILED`）、或 `stop` 停机时，把本次实际花费 `min(时长 × 单价, allowed_cny)` 落进账本对应尝试的 `actual_cny`（`ledger.finish_attempt`，幂等，先落定的为准）；另记未封顶的 `measured_cny`，超出预留时 `overrun=true`（例如 Colab 会话停不下来时），便于人核查。`ledger` 报告每条确认带 `attempts`、`spent_cny`（各尝试花费之和）、`remaining_cny`（`amount_cny − spent_cny`）。`stop` 的 `settled_cny` 仍按原规则：平台报了费用用平台的，没报按整笔预留（保守）。
+- **Colab 真实适配器（`exprun/platforms/colab.py`）**：调用本项目现有工具 `config.COLAB_TOOL_PATH`（`rig/rt/colab_tool_long.py`，`colab_tool.py` 的长任务包装），不自己实现 Colab 协议。
+  - `submit`：把 manifest 文件和 `exprun_job_spec.json` 打成 `exprun_bundle.tar.gz`，生成启动脚本 `exprun_run.sh`（放 `<state_dir>/colab/<job>-<attempt>/`），在 rig 目录下以 `STU_MAX_JOBS=40 COLAB_MAX_HOURS=<h> COLAB_GPU=<resources.gpu> python3 rt/colab_tool_long.py submit <脚本> <包>` 提交；`COLAB_MAX_HOURS = (max_seconds − 300 秒会话开销) ÷ 3600`（向下取 4 位小数）。从输出里取任务号作 `remote_id`，记在 `submit.json`（`find` 据此只读查找）。
+  - `capabilities.self_stop = True`：到 `COLAB_MAX_HOURS` 由工具自己取回结果并 stop 会话（到点自停）。**依赖本机工具的后台 `_run` 进程一直活着**；本机重启或进程被杀，会话不会自停，只能靠上面的运行中硬闸报出来交人处理。
+  - `poll`：读工具任务目录 `rig/colab_out/<任务号>/`：没有 `DONE` → `RUNNING`；`DONE` 为「跑完」且入口退出码（`out_exprun_exit_code` 或 `run.log` 的 `EXPRUN_EXIT=`）为 0 → `DONE`，否则 `FAILED`（含开不了 GPU、启动失败、到点被截断）。
+  - `list_outputs` / `read_output`：工具取回的 `out_<名字>` 文件（`/content/out/` 顶层、单个 ≤ 300KB），`path` 为去掉前缀的名字。
+  - `stop`：工具没有停止子命令，会话未结束时抛 `PLATFORM_UNSUPPORTED`（需人处理或等到点自停）；已结束时幂等返回已停。
+  - 测试全部用假的工具脚本（`tests/test_colab_platform.py`），不调用真实 Colab、不花钱。AutoDL、Kaggle 仍为占位适配器，只同步了 `max_seconds` 参数。
 
 ---
 

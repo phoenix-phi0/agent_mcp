@@ -6,7 +6,7 @@ import argparse
 import pathlib
 from typing import NoReturn
 
-from exprun import ledger, preflight, state
+from exprun import cost, ledger, preflight, state
 from exprun.errors import ExprunError
 from exprun.platforms import Platform, get_platform
 from exprun.result import make_result
@@ -193,6 +193,23 @@ def _commit_and_save_running(
     return running
 
 
+def _plan_attempt(entry: dict, job_spec: dict, attempt: int) -> dict:
+    """费用兜底：算本次尝试的单价与最长运行秒数。
+
+    PRICE_UNKNOWN / SPEC_INVALID / COST_LIMIT_EXCEEDED 都发生在已确认之后，action 统一为 stop
+    （释放本次确认的预留，改 job_spec 或重新确认）。状态与账本都不动。
+    """
+    try:
+        price = cost.price_cny_per_hour(job_spec)
+        spent = cost.spent_cny(entry, exclude_attempt=attempt)
+        plan = cost.plan_attempt(job_spec, float(entry["amount_cny"]), spent, price)
+    except ExprunError as exc:
+        raise ExprunError(exc.code, detail=exc.detail, retryable=False, action="stop") from exc
+    plan["spent_before_cny"] = spent
+    plan["cost_cap_cny"] = entry["amount_cny"]
+    return plan
+
+
 def _submit_to_platform(
     state_path: pathlib.Path,
     job: str,
@@ -204,20 +221,48 @@ def _submit_to_platform(
     job_spec: dict,
     manifest: dict,
     self_stop_requested: bool,
+    plan: dict,
     *,
     retryable_on_platform_error: bool,
 ) -> tuple[str, bool]:
+    started_ts = cost.now()
+    # 先在账本记本次尝试的预留（账本锁内复核「各尝试之和 ≤ 上限」），再落 SUBMITTING、调平台。
+    ledger.record_attempt(
+        state_path,
+        entry_id,
+        {
+            "attempt": attempt,
+            "platform": platform_name,
+            "price_cny_per_hour": plan["price_cny_per_hour"],
+            "max_seconds": plan["max_seconds"],
+            "allowed_cny": plan["allowed_cny"],
+            "started_ts": started_ts,
+        },
+    )
+
     submitting = dict(record)
     submitting["attempt"] = attempt
     submitting["state"] = "SUBMITTING"
     submitting["platform"] = platform_name
     submitting["self_stop_requested"] = self_stop_requested
+    submitting["max_seconds"] = plan["max_seconds"]
+    submitting["price_cny_per_hour"] = plan["price_cny_per_hour"]
+    submitting["allowed_cny"] = plan["allowed_cny"]
+    submitting["cost_cap_cny"] = plan["cost_cap_cny"]
+    submitting["started_ts"] = started_ts
     state.save_job(state_path, job, submitting)
 
     try:
         if plat is None:
             plat = get_platform(platform_name, state_path)
-        res = plat.submit(job, attempt, job_spec, manifest, self_stop_requested)
+        res = plat.submit(
+            job,
+            attempt,
+            job_spec,
+            manifest,
+            self_stop_requested,
+            max_seconds=plan["max_seconds"],
+        )
     except ExprunError as exc:
         _handle_platform_error(
             state_path,
@@ -267,6 +312,7 @@ def submit(state_dir: pathlib.Path, job: str) -> dict:
         platform_name = str(job_spec["platform"])
         self_stop_requested = bool(job_spec["self_stop"])
         attempt = int(record.get("attempt", 0)) + 1
+        plan = _plan_attempt(entry, job_spec, attempt)
 
         remote_id, actual_self_stop = _submit_to_platform(
             state_path,
@@ -279,6 +325,7 @@ def submit(state_dir: pathlib.Path, job: str) -> dict:
             job_spec,
             manifest,
             self_stop_requested,
+            plan,
             retryable_on_platform_error=False,
         )
         return make_result(
@@ -291,6 +338,9 @@ def submit(state_dir: pathlib.Path, job: str) -> dict:
                 "remote_id": remote_id,
                 "entry_id": entry["entry_id"],
                 "self_stop": actual_self_stop,
+                "max_seconds": plan["max_seconds"],
+                "allowed_cny": plan["allowed_cny"],
+                "price_cny_per_hour": plan["price_cny_per_hour"],
             },
         )
 
@@ -378,6 +428,11 @@ def retry(state_dir: pathlib.Path, job: str) -> dict:
 
         bindings = _check_bindings_for_state(state_path, job, override_to_stop=True)
         new_attempt = attempt + 1
+        if attempt >= 1:
+            # 平台上查不到上一次尝试的远端运行：它没有跑起来，实际花费按 0 落定，
+            # 释放出的额度给本次尝试用（已落定的保持原值）。
+            entry = ledger.finish_attempt(state_path, entry["entry_id"], attempt, 0.0, 0.0)
+        plan = _plan_attempt(entry, bindings["job_spec"], new_attempt)
         new_remote_id, actual_self_stop = _submit_to_platform(
             state_path,
             job,
@@ -389,6 +444,7 @@ def retry(state_dir: pathlib.Path, job: str) -> dict:
             bindings["job_spec"],
             bindings["manifest"],
             self_stop_requested,
+            plan,
             retryable_on_platform_error=True,
         )
         return make_result(
@@ -402,6 +458,9 @@ def retry(state_dir: pathlib.Path, job: str) -> dict:
                 "entry_id": entry["entry_id"],
                 "self_stop": actual_self_stop,
                 "adopted": False,
+                "max_seconds": plan["max_seconds"],
+                "allowed_cny": plan["allowed_cny"],
+                "price_cny_per_hour": plan["price_cny_per_hour"],
             },
         )
 

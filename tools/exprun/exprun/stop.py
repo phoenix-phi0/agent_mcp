@@ -6,7 +6,7 @@ import argparse
 import pathlib
 import re
 
-from exprun import ledger, state
+from exprun import cost, ledger, state
 from exprun.errors import ExprunError
 from exprun.platforms import get_platform
 from exprun.platforms.base import Platform
@@ -53,10 +53,21 @@ def _settle_entry(
     state_dir: pathlib.Path,
     entry: dict | None,
     cost_cny: float | int | None,
+    record: dict | None = None,
+    stop_res: dict | None = None,
 ) -> tuple[float | int | None, bool | None]:
     if entry is None:
         return None, None
     entry_id = entry["entry_id"]
+    if record is not None:
+        # 费用兜底：停机时把本次尝试的实际花费（时长 × 单价，不超过预留）记进账本；
+        # 终态时 status 已记过的保持原值（finish_attempt 幂等）。
+        attempt = record.get("attempt")
+        # 时长取本机自提交起的时长与平台 stop 报告的时长（若有）中的较大值。
+        elapsed = cost.elapsed_seconds(record, stop_res)
+        actual = cost.measured_cny(record, elapsed)
+        if actual is not None and isinstance(attempt, int) and not isinstance(attempt, bool):
+            ledger.finish_attempt(state_dir, entry_id, attempt, actual, elapsed)
     if entry.get("state") == "RESERVED":
         ledger.transition(state_dir, entry_id, "COMMITTED")
     settled = ledger.transition(state_dir, entry_id, "SETTLED", actual_cny=cost_cny)
@@ -167,7 +178,7 @@ def stop_job(state_dir: pathlib.Path, job: str) -> dict:
                 assert plat is not None
                 res = _stop_platform_instance(plat, rid)
                 settled_cny, cost_known = _settle_entry(
-                    state_path, entry, res.get("cost_cny")
+                    state_path, entry, res.get("cost_cny"), record, res
                 )
                 updated = dict(record)
                 updated["remote_id"] = rid
@@ -199,6 +210,9 @@ def stop_job(state_dir: pathlib.Path, job: str) -> dict:
                         action="ask_human",
                     )
                 if entry_state == "RESERVED":
+                    # 平台上没有这次尝试的远端运行：实际花费按 0 落定，再释放预留。
+                    if isinstance(attempt, int) and attempt >= 1:
+                        ledger.finish_attempt(state_path, entry["entry_id"], attempt, 0.0, 0.0)
                     ledger.transition(state_path, entry["entry_id"], "RELEASED")
 
             updated = dict(record)
@@ -215,7 +229,7 @@ def stop_job(state_dir: pathlib.Path, job: str) -> dict:
             plat = get_platform(platform_name, state_path)
             res = _stop_platform_instance(plat, remote_id)
             settled_cny, cost_known = _settle_entry(
-                state_path, entry, res.get("cost_cny")
+                state_path, entry, res.get("cost_cny"), record, res
             )
             updated = dict(record)
             updated["state"] = "STOPPED"

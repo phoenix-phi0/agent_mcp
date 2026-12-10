@@ -298,7 +298,9 @@ class FormatTests(unittest.TestCase):
         base = ROOT / 'workflow_demo'
         spend = wf_submit.load_format(base, 'exp_spend_v4')
         self.assertEqual(wf_submit.validate(spend, {'decide': '同意', 'note': '批准', 'cost_cap_cny': 50}), [])
-        self.assertTrue(wf_submit.validate(spend, {'decide': '同意', 'note': '缺上限'}))
+        # 人定 2026-12-10：同意时上限可不写，按默认 10 元
+        self.assertEqual(wf_submit.validate(spend, {'decide': '同意', 'note': '不写上限按默认'}), [])
+        self.assertTrue(wf_submit.validate(spend, {'decide': '同意', 'note': '超硬上限', 'cost_cap_cny': 1000.01}))
         nxt = wf_submit.load_format(base, 'exp_next_v4')
         self.assertEqual(nxt.get('title'), 'exp_next_v4')
         self.assertTrue((base / 'exp_task_v4.wf').is_file())

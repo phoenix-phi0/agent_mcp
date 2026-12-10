@@ -47,6 +47,10 @@ CODES: dict[str, dict[str, bool | str]] = {
     "PLATFORM_UNSUPPORTED": {"ok": False, "retryable": False, "action": "ask_human"},
     "PLATFORM_ERROR": {"ok": False, "retryable": True, "action": "retry_same"},
     "FETCH_FAILED": {"ok": False, "retryable": True, "action": "fetch"},
+    # 费用兜底：算不出单价（非免费平台，既没有表价也没写 price_cny_per_hour）。
+    "PRICE_UNKNOWN": {"ok": False, "retryable": False, "action": "fix_input"},
+    # 费用兜底：提交时剩余预算可跑时长不足下限，或运行中估算花费达到本次允许额度。
+    "COST_LIMIT_EXCEEDED": {"ok": False, "retryable": False, "action": "stop"},
 }
 
 

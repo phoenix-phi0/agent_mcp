@@ -9,7 +9,7 @@ import re
 import time
 from collections.abc import Callable
 
-from exprun import state
+from exprun import cost, ledger, state
 from exprun.errors import ExprunError
 from exprun.platforms import get_platform
 from exprun.result import make_result
@@ -54,6 +54,7 @@ def status_job(state_dir: pathlib.Path, job: str) -> dict:
         phase: str | None = None
         instance_alive: bool | None = None
 
+        cost_snapshot: dict | None = None
         if job_state == "RUNNING":
             platform_name = str(record.get("platform") or "")
             remote_id = str(record.get("remote_id") or "")
@@ -61,11 +62,18 @@ def status_job(state_dir: pathlib.Path, job: str) -> dict:
             poll_res = plat.poll(remote_id)
             phase = poll_res.get("phase")
             instance_alive = poll_res.get("instance_alive")
+            elapsed = cost.elapsed_seconds(record, poll_res)
             if phase in ("DONE", "FAILED"):
+                # 终态：本次实际花费（时长 × 单价，不超过本次预留）记进账本，重试时按它算剩余。
+                _finish_attempt_cost(state_path, job, record, elapsed)
                 updated = dict(record)
                 updated["state"] = phase
                 state.save_job(state_path, job, updated)
                 job_state = phase
+            else:
+                # 运行中的费用硬闸：估算花费达到本次允许额度时报 COST_LIMIT_EXCEEDED（action=stop），
+                # 由流程调 exprun_stop；status 本身不停机。
+                cost_snapshot = cost.check_running(dict(record, job=job), elapsed)
 
         fetched = bool(record.get("fetched", False))
         detail = {
@@ -78,7 +86,29 @@ def status_job(state_dir: pathlib.Path, job: str) -> dict:
             "fetched": fetched,
             "self_stop": record.get("self_stop"),
         }
+        if cost_snapshot is not None:
+            detail["cost"] = cost_snapshot
         return make_result("OK", detail=detail, action=_status_action(job_state, fetched))
+
+
+def _finish_attempt_cost(
+    state_path: pathlib.Path,
+    job: str,
+    record: dict,
+    elapsed: float | None,
+) -> None:
+    """把本次尝试的实际花费落进账本（旧记录没有费用信息或没有活动条目时跳过）。"""
+    # 传实测值；finish_attempt 按预留封顶记 actual_cny，另记 measured_cny / overrun。
+    actual = cost.measured_cny(record, elapsed)
+    if actual is None:
+        return
+    entry = ledger.active_entry(state_path, job)
+    if entry is None:
+        return
+    attempt = record.get("attempt")
+    if isinstance(attempt, bool) or not isinstance(attempt, int):
+        return
+    ledger.finish_attempt(state_path, entry["entry_id"], attempt, actual, elapsed)
 
 
 def watch_job(
@@ -135,6 +165,9 @@ def watch_job(
                 },
                 action="status",
             )
+
+        # 运行中的费用硬闸（只读判断，不写 state-dir、不停机）。
+        cost.check_running(dict(record, job=job), cost.elapsed_seconds(record, poll_res))
 
         remaining = deadline - clock()
         if remaining <= 0:

@@ -8,6 +8,8 @@ def test_config_constants_values_and_types():
 
     expected_state_dir = pathlib.Path(__file__).resolve().parent.parent / ".exprun_state"
     assert config.HARD_CAP_CNY == 1000 and type(config.HARD_CAP_CNY) is int
+    assert config.DEFAULT_COST_CAP_CNY == 10 and type(config.DEFAULT_COST_CAP_CNY) is int
+    assert config.DEFAULT_COST_CAP_CNY <= config.HARD_CAP_CNY
     assert config.DEFAULT_STATE_DIR == expected_state_dir
     assert isinstance(config.DEFAULT_STATE_DIR, pathlib.Path)
     assert config.FETCH_SEGMENT_SECONDS == 90 and type(config.FETCH_SEGMENT_SECONDS) is int
@@ -313,7 +315,10 @@ def test_errors_actions_and_codes_invariants():
     assert isinstance(ACTIONS, tuple)
     assert len(ACTIONS) == 14
     assert "prereg_check" in ACTIONS
-    assert len(CODES) == 27
+    # 27 个原有错误码 + 费用兜底新增 PRICE_UNKNOWN、COST_LIMIT_EXCEEDED
+    assert len(CODES) == 29
+    assert CODES["PRICE_UNKNOWN"] == {"ok": False, "retryable": False, "action": "fix_input"}
+    assert CODES["COST_LIMIT_EXCEEDED"] == {"ok": False, "retryable": False, "action": "stop"}
 
     ok_codes = {code for code, spec in CODES.items() if spec["ok"] is True}
     assert ok_codes == {"OK", "PARTIAL"}

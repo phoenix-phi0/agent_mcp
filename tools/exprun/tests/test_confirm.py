@@ -27,8 +27,12 @@ def _write_trace(
     started: str = "2026-12-10T01:00:00Z",
     role: str = "HUMAN",
     decide: str = "同意",
-    cost_cap_cny: float | int = 50,
+    cost_cap_cny: float | int | None = 50,
+    omit_cap: bool = False,
 ) -> pathlib.Path:
+    result = {"decide": decide}
+    if not omit_cap:
+        result["cost_cap_cny"] = cost_cap_cny
     payload = {
         "events": [
             {
@@ -38,10 +42,7 @@ def _write_trace(
                 "started": started,
                 "role": role,
                 "format": "exp_spend_v4",
-                "result": {
-                    "decide": decide,
-                    "cost_cap_cny": cost_cap_cny,
-                },
+                "result": result,
             }
         ]
     }
@@ -189,6 +190,91 @@ def test_confirm_recovers_interrupted_reserve_on_new(tmp_path, state_dir, run_cl
     assert res["detail"]["already"] is False
     assert load_job(state_dir, "exp-001")["state"] == "CONFIRMED"
     assert len(_read_ledger(state_dir)["entries"]) == 1
+
+
+# ---- 默认单次花费上限 10 元（人定 2026-12-10） ----
+
+
+def test_confirm_without_cap_reserves_default_10(tmp_path, state_dir, run_cli):
+    _setup_preflighted_job(tmp_path, run_cli, job="exp-001")
+    trace = _write_trace(tmp_path / "trace.json", omit_cap=True)
+
+    rc, res = run_cli(["confirm", "--job", "exp-001", "--trace", str(trace)])
+    assert rc == 0, res
+    assert res["detail"]["reserved_cny"] == 10.0
+    assert res["detail"]["already"] is False
+
+    led = _read_ledger(state_dir)
+    assert len(led["entries"]) == 1
+    assert led["entries"][0]["amount_cny"] == 10.0
+    assert led["entries"][0]["state"] == "RESERVED"
+
+    # 幂等重确认仍是 10
+    rc2, res2 = run_cli(["confirm", "--job", "exp-001", "--trace", str(trace)])
+    assert rc2 == 0
+    assert res2["detail"]["reserved_cny"] == 10.0 and res2["detail"]["already"] is True
+
+    # 账本汇总只预留 10 元
+    rc3, res3 = run_cli(["ledger"])
+    assert rc3 == 0
+    assert res3["detail"]["totals"]["reserved_cny"] == 10.0
+
+
+def test_confirm_null_cap_reserves_default_10(tmp_path, state_dir, run_cli):
+    _setup_preflighted_job(tmp_path, run_cli, job="exp-001")
+    trace = _write_trace(tmp_path / "trace.json", cost_cap_cny=None)
+    rc, res = run_cli(["confirm", "--job", "exp-001", "--trace", str(trace)])
+    assert rc == 0, res
+    assert res["detail"]["reserved_cny"] == 10.0
+
+
+def test_confirm_explicit_cap_overrides_default(tmp_path, state_dir, run_cli):
+    _setup_preflighted_job(tmp_path, run_cli, job="exp-001")
+    trace = _write_trace(tmp_path / "trace.json", cost_cap_cny=25)
+    rc, res = run_cli(["confirm", "--job", "exp-001", "--trace", str(trace)])
+    assert rc == 0, res
+    assert res["detail"]["reserved_cny"] == 25.0
+    assert _read_ledger(state_dir)["entries"][0]["amount_cny"] == 25.0
+
+
+def test_confirm_cap_over_hard_cap_rejected_and_not_reserved(tmp_path, state_dir, run_cli):
+    _setup_preflighted_job(tmp_path, run_cli, job="exp-001")
+    trace = _write_trace(tmp_path / "trace.json", cost_cap_cny=1000.01)
+    rc, res = run_cli(["confirm", "--job", "exp-001", "--trace", str(trace)])
+    assert rc == 1
+    assert res["code"] == "COST_CAP_INVALID"
+    assert not (state_dir / "ledger.json").exists()
+    assert load_job(state_dir, "exp-001")["state"] == "NEW"
+
+
+def test_default_cap_submit_commits_10_cny_with_stub(tmp_path, state_dir, run_cli):
+    """默认上限确认后用 stub 平台提交：账本条目 COMMITTED，金额仍是 10 元，不超额。"""
+    _setup_preflighted_job(tmp_path, run_cli, job="exp-001")
+    trace = _write_trace(tmp_path / "trace.json", omit_cap=True)
+    rc, res = run_cli(["confirm", "--job", "exp-001", "--trace", str(trace)])
+    assert rc == 0, res
+
+    rc, res = run_cli(["submit", "--job", "exp-001"])
+    assert rc == 0, res
+    entries = _read_ledger(state_dir)["entries"]
+    assert len(entries) == 1
+    assert entries[0]["state"] == "COMMITTED"
+    assert entries[0]["amount_cny"] == 10.0
+
+
+def test_default_cap_approval_cannot_be_reused_for_more_budget(tmp_path, state_dir, run_cli):
+    """不写上限的批准只预留 10 元；同一批准拿给第二个 job 被拒（SPEND_ALREADY_USED），
+    账本上始终只有一条 10 元（不会因为再确认而多出额度）。"""
+    _setup_preflighted_job(tmp_path, run_cli, job="exp-001")
+    _setup_preflighted_job(tmp_path, run_cli, job="exp-002")
+    trace = _write_trace(tmp_path / "trace.json", omit_cap=True)
+
+    rc1, res1 = run_cli(["confirm", "--job", "exp-001", "--trace", str(trace)])
+    assert rc1 == 0, res1
+    rc2, res2 = run_cli(["confirm", "--job", "exp-002", "--trace", str(trace)])
+    assert rc2 == 1 and res2["code"] == "SPEND_ALREADY_USED"
+    entries = _read_ledger(state_dir)["entries"]
+    assert [e["amount_cny"] for e in entries] == [10.0]
 
 
 # ---- 验收 2：同一批准给第二个 job -> SPEND_ALREADY_USED ----

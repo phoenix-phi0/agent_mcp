@@ -19,10 +19,10 @@ from exprun.platforms.colab import ColabPlatform
 from exprun.platforms.kaggle import KagglePlatform
 from exprun.platforms.stub import HOOKS, StubPlatform
 
-PLACEHOLDER_NAMES = ["autodl", "colab", "kaggle"]
+# colab 已是真实适配器（调本项目 Colab 工具），测试见 tests/test_colab_platform.py。
+PLACEHOLDER_NAMES = ["autodl", "kaggle"]
 PLACEHOLDER_CLASSES = {
     "autodl": AutoDLPlatform,
-    "colab": ColabPlatform,
     "kaggle": KagglePlatform,
 }
 
@@ -37,6 +37,12 @@ OPS = [
     ("read_output", ("remote-1", "out/a.txt", 0, 16)),
     ("stop", ("remote-1",)),
 ]
+
+
+def test_get_platform_returns_colab_adapter(tmp_path):
+    platform = get_platform("colab", tmp_path)
+    assert isinstance(platform, ColabPlatform)
+    assert platform.name == "colab"
 
 
 @pytest.mark.parametrize("name", PLACEHOLDER_NAMES)

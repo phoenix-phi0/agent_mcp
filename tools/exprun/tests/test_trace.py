@@ -171,12 +171,43 @@ def test_empty_events_is_no_spend_event(tmp_path):
 
 # ---- 验收 3：COST_CAP_INVALID ----
 
-@pytest.mark.parametrize("cost", [_MISSING, 0, 1001, True, False, -5, "50", None, float("nan")])
+@pytest.mark.parametrize("cost", [0, 1001, 1000.01, True, False, -5, "50", float("nan"), float("inf"), [10]])
 def test_invalid_cost_cap_rejected(tmp_path, cost):
     path = _write(tmp_path / "trace.json", [_spend(cost=cost)])
     with pytest.raises(ExprunError) as exc:
         load_spend_approval(path)
     assert exc.value.code == "COST_CAP_INVALID"
+
+
+@pytest.mark.parametrize("cost", [_MISSING, None])
+def test_missing_or_null_cost_cap_uses_default_10(tmp_path, cost):
+    # 人定 2026-12-10：同意时不写上限（缺失或 null）按默认 10 元
+    path = _write(tmp_path / "trace.json", [_spend(cost=cost)])
+    got = load_spend_approval(path)
+    assert got["cost_cap_cny"] == 10.0
+    assert isinstance(got["cost_cap_cny"], float)
+    assert got["cost_cap_cny"] == float(config.DEFAULT_COST_CAP_CNY)
+
+
+def test_explicit_cost_cap_overrides_default(tmp_path):
+    path = _write(tmp_path / "trace.json", [_spend(cost=25)])
+    assert load_spend_approval(path)["cost_cap_cny"] == 25.0
+
+
+def test_explicit_cost_cap_over_hard_cap_still_rejected(tmp_path):
+    path = _write(tmp_path / "trace.json", [_spend(cost=1000.01)])
+    with pytest.raises(ExprunError) as exc:
+        load_spend_approval(path)
+    assert _expect("COST_CAP_INVALID", "over_cap")(exc)
+
+
+def test_invalid_explicit_cost_cap_reasons_unchanged(tmp_path):
+    for cost, reason in [(True, "not_number"), ("5", "not_number"), (float("nan"), "not_finite"),
+                         (0, "not_positive"), (-1, "not_positive")]:
+        path = _write(tmp_path / f"t_{reason}_{cost!s}.json", [_spend(cost=cost)])
+        with pytest.raises(ExprunError) as exc:
+            load_spend_approval(path)
+        assert _expect("COST_CAP_INVALID", reason)(exc)
 
 
 def test_cost_cap_boundaries_accepted(tmp_path):

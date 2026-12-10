@@ -53,7 +53,8 @@
     },
     "resources": {
       "type": "object",
-      "default": {}
+      "default": {},
+      "description": "平台资源与计价（费用兜底，取值由 exprun.cost 在 preflight/submit 时校验）：gpu = GPU 型号字符串，colab 必填（如 \"L4\"，查 config.COLAB_CU_PER_HOUR 表价）；price_cny_per_hour = 显式单价（元/小时，>= 0；付费平台须 > 0），autodl 必填，colab 写了就覆盖表价；kaggle/stub 不写按 0 元。算不出单价报 PRICE_UNKNOWN。"
     }
   }
 }

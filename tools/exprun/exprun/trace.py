@@ -95,7 +95,8 @@ def _validate_selected_step_started(ev: dict) -> None:
 
 def _cost_cap(result) -> float:
     if not isinstance(result, dict) or result.get(RESULT_COST_CAP_KEY) is None:
-        raise ExprunError("COST_CAP_INVALID", {"reason": "missing"})
+        # 人没写上限（缺失或 null）：按默认上限。
+        return float(config.DEFAULT_COST_CAP_CNY)
     value = result[RESULT_COST_CAP_KEY]
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ExprunError("COST_CAP_INVALID", {"reason": "not_number"})

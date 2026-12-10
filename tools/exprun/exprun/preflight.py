@@ -12,6 +12,7 @@ import platform
 import subprocess
 import sys
 
+from exprun import cost
 from exprun.errors import ExprunError
 from exprun.jobspec import load_job_spec
 from exprun.manifest import verify_manifest
@@ -350,6 +351,9 @@ def run_preflight(
                     "SPEC_INVALID",
                     {"errors": [f"job_spec.job ({spec['job']!r}) 与 --job ({job!r}) 不一致"]},
                 )
+
+            # 费用兜底：算不出单价（PRICE_UNKNOWN）或价格/GPU 字段不合法（SPEC_INVALID）就拒绝。
+            cost.price_cny_per_hour(spec)
 
             manifest_files = manifest_record.get("files", [])
             manifest_paths = {

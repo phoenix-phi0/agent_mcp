@@ -7,6 +7,7 @@ import pathlib
 import jsonschema
 import pytest
 
+from exprun import config
 from exprun.config import HARD_CAP_CNY
 from exprun.jobspec import SCHEMA_PATH as JOB_SPEC_SCHEMA_PATH
 from tests.repo_paths import BASE_EXP_NEXT, BASE_EXP_SPEND, FORMATS_DIR
@@ -126,7 +127,8 @@ def test_exp_spend_v4_hard_cap_matches_config():
     [
         ({"decide": "同意", "note": "批准小规模运行", "cost_cap_cny": 50}, True),
         ({"decide": "同意", "note": "按硬上限批准", "cost_cap_cny": HARD_CAP_CNY}, True),
-        ({"decide": "同意", "note": "缺少上限"}, False),
+        ({"decide": "同意", "note": "不写上限按默认 10 元"}, True),
+        ({"decide": "同意", "note": "显式 25", "cost_cap_cny": 25}, True),
         ({"decide": "同意", "note": "上限为零", "cost_cap_cny": 0}, False),
         ({"decide": "同意", "note": "上限为负", "cost_cap_cny": -1}, False),
         ({"decide": "同意", "note": "超出硬上限", "cost_cap_cny": HARD_CAP_CNY + 0.01}, False),
@@ -281,6 +283,16 @@ def test_exp_spend_v4_approve_accepts_in_range(cap):
 def test_exp_spend_v4_approve_rejects_out_of_range(cap):
     schema = _load_json(EXP_SPEND_V4_PATH)
     assert _validate(schema, {"decide": "同意", "note": "n", "cost_cap_cny": cap}) is False
+
+
+def test_exp_spend_v4_approve_cap_is_optional_default_10():
+    schema = _load_json(EXP_SPEND_V4_PATH)
+    then = schema["allOf"][0]["then"]
+    assert "required" not in then
+    assert "cost_cap_cny" not in schema.get("required", [])
+    assert "默认 10 元" in schema["properties"]["cost_cap_cny"]["description"]
+    assert config.DEFAULT_COST_CAP_CNY == 10
+    assert _validate(schema, {"decide": "同意", "note": "n"}) is True
 
 
 def test_exp_spend_v4_hard_cap_value_is_1000_and_only_one_maximum():

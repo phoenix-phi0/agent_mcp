@@ -101,6 +101,7 @@ class StubPlatform(Platform):
         job_spec: dict,
         manifest: dict,
         self_stop: bool,
+        max_seconds: int | None = None,
     ) -> dict:
         if not isinstance(job, str):
             raise ExprunError("INPUT_INVALID", detail={"field": "job"})
@@ -138,6 +139,7 @@ class StubPlatform(Platform):
             "phase": "RUNNING",
             "instance_alive": True,
             "self_stop": effective_self_stop,
+            "max_seconds": max_seconds,
         }
         atomic_write_json(run_path, run_data)
         self._append_call("submit", job, attempt, remote_id)
@@ -155,12 +157,16 @@ class StubPlatform(Platform):
     def poll(self, remote_id: str) -> dict:
         _, run = self._load_run(remote_id, "poll")
         control = self._read_control()
-        return {
+        res = {
             "phase": run["phase"],
             "instance_alive": bool(run["instance_alive"]),
             "cost_cny": control.get("cost_cny", None),
             "message": "",
         }
+        # 模拟平台报告的已运行秒数（control.json 的 elapsed_seconds）；没写就不带这个键。
+        if "elapsed_seconds" in control:
+            res["elapsed_seconds"] = control["elapsed_seconds"]
+        return res
 
     def list_outputs(self, remote_id: str) -> list[dict]:
         run_dir, _ = self._load_run(remote_id, "list_outputs")
@@ -240,11 +246,15 @@ class StubPlatform(Platform):
             raise ExprunError("PLATFORM_ERROR", detail={"op": "stop", "remote_id": remote_id})
 
         cost_cny = control.get("cost_cny", None)
+        res: dict = {"stopped": True, "cost_cny": cost_cny}
+        # 同 poll：模拟平台报告的已运行秒数，没写就不带这个键。
+        if "elapsed_seconds" in control:
+            res["elapsed_seconds"] = control["elapsed_seconds"]
         if not bool(run.get("instance_alive", False)):
-            return {"stopped": True, "cost_cny": cost_cny}
+            return res
 
         updated = dict(run)
         updated["instance_alive"] = False
         atomic_write_json(run_dir / "run.json", updated)
         self._append_call("stop", str(run["job"]), int(run["attempt"]), remote_id)
-        return {"stopped": True, "cost_cny": cost_cny}
+        return res

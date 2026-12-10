@@ -21,6 +21,7 @@ class KagglePlatform(Platform):
         job_spec: dict,
         manifest: dict,
         self_stop: bool,
+        max_seconds: int | None = None,
     ) -> dict:
         raise self._unsupported("submit")
 

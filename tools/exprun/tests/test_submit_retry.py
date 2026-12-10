@@ -60,6 +60,9 @@ def _setup_confirmed_job(
     eval_sets: list[str] | None = None,
     with_prereg_check: bool = True,
     confirm_job: bool = True,
+    resources: dict | None = None,
+    max_hours: float = 2,
+    cost_cap_cny: float | int = 50,
 ) -> tuple[pathlib.Path, pathlib.Path, pathlib.Path]:
     root = tmp_path / f"proj_{job}"
     _write_bytes(root / "train.py", b"import json\n")
@@ -72,9 +75,11 @@ def _setup_confirmed_job(
         "platform": platform,
         "entry": "train.py",
         "runs": [{"arm": "a", "seed": 1, "eval_sets": eval_sets or []}],
-        "max_hours": 2,
+        "max_hours": max_hours,
         "self_stop": self_stop,
     }
+    if resources is not None:
+        spec["resources"] = resources
     spec_path = tmp_path / f"spec_{job}.json"
     spec_path.write_text(json.dumps(spec), encoding="utf-8")
 
@@ -114,7 +119,9 @@ def _setup_confirmed_job(
         )
         assert rc == 0, res
 
-    trace_path = _write_trace(tmp_path / f"trace_{job}.json", step=f"step_{job}")
+    trace_path = _write_trace(
+        tmp_path / f"trace_{job}.json", step=f"step_{job}", cost_cap_cny=cost_cap_cny
+    )
     if confirm_job:
         rc, res = run_cli(["confirm", "--job", job, "--trace", str(trace_path)])
         assert rc == 0, res
@@ -209,7 +216,11 @@ def test_submit_persists_submitting_before_platform_call(tmp_path, state_dir, ru
 
 
 def test_submit_and_retry_autodl_unsupported(tmp_path, state_dir, run_cli):
-    _setup_confirmed_job(tmp_path, run_cli, job="exp-004", platform="autodl")
+    # AutoDL 必须显式给价（费用兜底）；给了价才走到占位适配器的 PLATFORM_UNSUPPORTED。
+    _setup_confirmed_job(
+        tmp_path, run_cli, job="exp-004", platform="autodl",
+        resources={"price_cny_per_hour": 2.5},
+    )
 
     rc, res = run_cli(["submit", "--job", "exp-004"])
     assert rc == 1
