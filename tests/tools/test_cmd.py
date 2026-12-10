@@ -269,6 +269,24 @@ class CommandTests(unittest.TestCase):
             'fe_scan': {'dir': '/workspace/agent_mcp/data/tmp/x_fe', 'site': '{"pages": []}', 'page': '首页'},
             'fe_interact': {'dir': '/workspace/agent_mcp/data/tmp/x_fe', 'site': '{"pages": []}', 'script': 'save'},
             'fe_verify': {'dir': '/workspace/agent_mcp/data/tmp/x_fe', 'record': '{"findings": []}'},
+            # 离线实验 exprun（tools/exprun，详测在 tools/exprun/tests 和 tests/tools/test_exprun_merge.py）。
+            # 这里只展开模板、看超时，不执行；路径都是假的（x_exp 下的假 state、假流程记录，job_spec 指 stub 平台）
+            'exprun_manifest_build': {'job': 'demo-job', 'root': '/workspace/agent_mcp/data/tmp/x_exp/proj',
+                                      'allow_holdout': True, 'prereg': '/workspace/agent_mcp/data/tmp/x_exp/prereg.json',
+                                      'prereg_sha256': 'a' * 64},
+            'exprun_manifest_verify': {'job': 'demo-job'},
+            'exprun_preflight': {'job': 'demo-job', 'job_spec': '/workspace/agent_mcp/data/tmp/x_exp/job_spec.json',
+                                 'lock': '/workspace/agent_mcp/data/tmp/x_exp/requirements.lock'},
+            'exprun_prereg_check': {'job': 'demo-job', 'job_spec': '/workspace/agent_mcp/data/tmp/x_exp/job_spec.json',
+                                    'prereg': '/workspace/agent_mcp/data/tmp/x_exp/prereg.json', 'prereg_sha256': 'a' * 64},
+            'exprun_status': {'job': 'demo-job'},
+            'exprun_watch': {'job': 'demo-job', 'max_seconds': 5, 'interval': 1},
+            'exprun_ledger': {},
+            'exprun_confirm': {'job': 'demo-job', 'trace': '/workspace/agent_mcp/data/tmp/x_exp/fake_state/trace.json'},
+            'exprun_submit': {'job': 'demo-job'},
+            'exprun_retry': {'job': 'demo-job'},
+            'exprun_fetch': {'job': 'demo-job', 'dest': '/workspace/agent_mcp/data/tmp/x_exp/out', 'budget_seconds': 3},
+            'exprun_stop': {'job': 'demo-job'},
         }
         self.assertEqual(set(args) | {'job'}, {c['name'] for c in table['commands']})
         for command in table['commands']:
@@ -290,6 +308,31 @@ class CommandTests(unittest.TestCase):
         for bad in ({'at': ['tools/cmd.py']}, {'at': []}, {'exprs': ['x'] * 9}, {'exprs': [1]}):
             with self.subTest(bad=bad):
                 self.assertRaises(ValueError, cmd._validate, self.real('probe', table), dict(args['probe'], **bad))
+        # exprun_*：入口和状态目录固定，花钱的 submit / confirm 展开成什么样逐字核对
+        prefix = ('/workspace/agent_mcp/.venv/bin/python /workspace/agent_mcp/tools/exprun/exprun.py '
+                  '--state-dir /workspace/agent_mcp/data/tmp/exprun_state ')
+        exprun = [c for c in table['commands'] if c['name'].startswith('exprun_')]
+        self.assertEqual(len(exprun), 12)
+        for command in exprun:
+            with self.subTest(command=command['name']):
+                self.assertEqual(len(command['steps']), 1)
+                self.assertTrue(command['steps'][0].startswith(prefix), command['steps'][0])
+                self.assertEqual((command['mode'], command['max_output'], command['redact'], command['truncate']),
+                                 ('sync', 60000, True, 'tail'))
+        timeouts = {c['name']: c['timeout'] for c in exprun}
+        self.assertEqual(timeouts, {'exprun_manifest_build': 60, 'exprun_manifest_verify': 60, 'exprun_preflight': 160,
+                                    'exprun_prereg_check': 60, 'exprun_status': 60, 'exprun_watch': 170,
+                                    'exprun_ledger': 30, 'exprun_confirm': 30, 'exprun_submit': 60, 'exprun_retry': 60,
+                                    'exprun_fetch': 120, 'exprun_stop': 60})
+        for name, tail in [('exprun_submit', "submit --job demo-job"),
+                           ('exprun_confirm', "confirm --job demo-job --trace /workspace/agent_mcp/data/tmp/x_exp/fake_state/trace.json"),
+                           ('exprun_ledger', "ledger --job ''"),
+                           ('exprun_manifest_build', "manifest build --job demo-job --root /workspace/agent_mcp/data/tmp/x_exp/proj "
+                                                     "--allow-holdout true --prereg /workspace/agent_mcp/data/tmp/x_exp/prereg.json "
+                                                     "--prereg-sha256 " + 'a' * 64)]:
+            with self.subTest(rendered=name):
+                command = self.real(name, table)
+                self.assertEqual(cmd._prepare(command, cmd._validate(command, args[name])), [prefix + tail])
 
     @staticmethod
     def real(name, table):

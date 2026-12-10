@@ -1,0 +1,441 @@
+{
+  "entries": {
+    "exprun_manifest_build": {
+      "name": "exprun_manifest_build",
+      "level": "write",
+      "doc": "扫描 root 生成上传清单 manifest.json，并在 job 不存在时创建 NEW 记录",
+      "params": {
+        "job": {
+          "type": "text",
+          "required": true,
+          "max_len": 64,
+          "pattern": "[a-z0-9][a-z0-9_-]{2,63}"
+        },
+        "root": {
+          "type": "path",
+          "required": true,
+          "roots": [
+            "/"
+          ],
+          "glob": "*",
+          "deny": [
+            "*/.git/*",
+            "*/.config/*",
+            "*/.codex/*",
+            "*/.claude/*"
+          ]
+        },
+        "allow_holdout": {
+          "type": "bool",
+          "default": false
+        },
+        "prereg": {
+          "type": "path",
+          "roots": [
+            "/"
+          ],
+          "glob": "*",
+          "deny": [
+            "*/.git/*",
+            "*/.config/*",
+            "*/.codex/*",
+            "*/.claude/*"
+          ]
+        },
+        "prereg_sha256": {
+          "type": "text",
+          "max_len": 64,
+          "pattern": "[0-9a-fA-F]{64}"
+        }
+      },
+      "cwd": "/workspace/agent_mcp",
+      "steps": [
+        "/workspace/agent_mcp/workflow_demo/work/exprun2/exprun.py --state-dir /workspace/agent_mcp/workflow_demo/work/exprun2/.exprun_state manifest build --job {job} --root {root} --allow-holdout {allow_holdout} --prereg {prereg} --prereg-sha256 {prereg_sha256}"
+      ],
+      "mode": "sync",
+      "timeout": 60,
+      "max_output": 60000,
+      "redact": true,
+      "truncate": "tail"
+    },
+    "exprun_manifest_verify": {
+      "name": "exprun_manifest_verify",
+      "level": "read",
+      "doc": "只读复核上传清单 manifest.json 与当前磁盘文件、禁传规则及 prereg 哈希是否一致",
+      "params": {
+        "job": {
+          "type": "text",
+          "required": true,
+          "max_len": 64,
+          "pattern": "[a-z0-9][a-z0-9_-]{2,63}"
+        }
+      },
+      "cwd": "/workspace/agent_mcp",
+      "steps": [
+        "/workspace/agent_mcp/workflow_demo/work/exprun2/exprun.py --state-dir /workspace/agent_mcp/workflow_demo/work/exprun2/.exprun_state manifest verify --job {job}"
+      ],
+      "mode": "sync",
+      "timeout": 60,
+      "max_output": 60000,
+      "redact": true,
+      "truncate": "tail"
+    },
+    "exprun_preflight": {
+      "name": "exprun_preflight",
+      "level": "write",
+      "doc": "预检 job_spec、环境文件与清单内 .py 语法和 entry 顶层导入（导入子进程超时 120 秒）",
+      "params": {
+        "job": {
+          "type": "text",
+          "required": true,
+          "max_len": 64,
+          "pattern": "[a-z0-9][a-z0-9_-]{2,63}"
+        },
+        "job_spec": {
+          "type": "path",
+          "required": true,
+          "roots": [
+            "/"
+          ],
+          "glob": "*",
+          "deny": [
+            "*/.git/*",
+            "*/.config/*",
+            "*/.codex/*",
+            "*/.claude/*"
+          ]
+        },
+        "lock": {
+          "type": "path",
+          "roots": [
+            "/"
+          ],
+          "glob": "*",
+          "deny": [
+            "*/.git/*",
+            "*/.config/*",
+            "*/.codex/*",
+            "*/.claude/*"
+          ]
+        },
+        "env_spec": {
+          "type": "path",
+          "roots": [
+            "/"
+          ],
+          "glob": "*",
+          "deny": [
+            "*/.git/*",
+            "*/.config/*",
+            "*/.codex/*",
+            "*/.claude/*"
+          ]
+        },
+        "stub_imports": {
+          "type": "text",
+          "max_len": 2000
+        }
+      },
+      "cwd": "/workspace/agent_mcp",
+      "steps": [
+        "/workspace/agent_mcp/workflow_demo/work/exprun2/exprun.py --state-dir /workspace/agent_mcp/workflow_demo/work/exprun2/.exprun_state preflight --job {job} --job-spec {job_spec} --lock {lock} --env-spec {env_spec} --stub-imports {stub_imports}"
+      ],
+      "mode": "sync",
+      "timeout": 160,
+      "max_output": 60000,
+      "redact": true,
+      "truncate": "tail"
+    },
+    "exprun_prereg_check": {
+      "name": "exprun_prereg_check",
+      "level": "write",
+      "doc": "核对 job_spec 的臂@种子范围是否全部包含在预注册 eval_scope.by_set 中",
+      "params": {
+        "job": {
+          "type": "text",
+          "required": true,
+          "max_len": 64,
+          "pattern": "[a-z0-9][a-z0-9_-]{2,63}"
+        },
+        "job_spec": {
+          "type": "path",
+          "required": true,
+          "roots": [
+            "/"
+          ],
+          "glob": "*",
+          "deny": [
+            "*/.git/*",
+            "*/.config/*",
+            "*/.codex/*",
+            "*/.claude/*"
+          ]
+        },
+        "prereg": {
+          "type": "path",
+          "required": true,
+          "roots": [
+            "/"
+          ],
+          "glob": "*",
+          "deny": [
+            "*/.git/*",
+            "*/.config/*",
+            "*/.codex/*",
+            "*/.claude/*"
+          ]
+        },
+        "prereg_sha256": {
+          "type": "text",
+          "required": true,
+          "max_len": 64,
+          "pattern": "[0-9a-fA-F]{64}"
+        }
+      },
+      "cwd": "/workspace/agent_mcp",
+      "steps": [
+        "/workspace/agent_mcp/workflow_demo/work/exprun2/exprun.py --state-dir /workspace/agent_mcp/workflow_demo/work/exprun2/.exprun_state prereg-check --job {job} --job-spec {job_spec} --prereg {prereg} --prereg-sha256 {prereg_sha256}"
+      ],
+      "mode": "sync",
+      "timeout": 60,
+      "max_output": 60000,
+      "redact": true,
+      "truncate": "tail"
+    },
+    "exprun_status": {
+      "name": "exprun_status",
+      "level": "read",
+      "doc": "查询任务状态；RUNNING 时轮询一次平台并在到达终态时更新本地记录",
+      "params": {
+        "job": {
+          "type": "text",
+          "required": true,
+          "max_len": 64,
+          "pattern": "[a-z0-9][a-z0-9_-]{2,63}"
+        }
+      },
+      "cwd": "/workspace/agent_mcp",
+      "steps": [
+        "/workspace/agent_mcp/workflow_demo/work/exprun2/exprun.py --state-dir /workspace/agent_mcp/workflow_demo/work/exprun2/.exprun_state status --job {job}"
+      ],
+      "mode": "sync",
+      "timeout": 60,
+      "max_output": 60000,
+      "redact": true,
+      "truncate": "tail"
+    },
+    "exprun_watch": {
+      "name": "exprun_watch",
+      "level": "read",
+      "doc": "纯只读地轮询等待任务到达终态或达到 max_seconds 上限（1..150 秒）",
+      "params": {
+        "job": {
+          "type": "text",
+          "required": true,
+          "max_len": 64,
+          "pattern": "[a-z0-9][a-z0-9_-]{2,63}"
+        },
+        "max_seconds": {
+          "type": "int",
+          "min": 1,
+          "max": 150,
+          "default": 150
+        },
+        "interval": {
+          "type": "int",
+          "min": 1,
+          "max": 60,
+          "default": 10
+        }
+      },
+      "cwd": "/workspace/agent_mcp",
+      "steps": [
+        "/workspace/agent_mcp/workflow_demo/work/exprun2/exprun.py --state-dir /workspace/agent_mcp/workflow_demo/work/exprun2/.exprun_state watch --job {job} --max-seconds {max_seconds} --interval {interval}"
+      ],
+      "mode": "sync",
+      "timeout": 170,
+      "max_output": 60000,
+      "redact": true,
+      "truncate": "tail"
+    },
+    "exprun_ledger": {
+      "name": "exprun_ledger",
+      "level": "read",
+      "doc": "纯只读汇报账本条目（最多最近 50 条）与全量金额汇总",
+      "params": {
+        "job": {
+          "type": "text",
+          "max_len": 64,
+          "pattern": "[a-z0-9][a-z0-9_-]{2,63}"
+        }
+      },
+      "cwd": "/workspace/agent_mcp",
+      "steps": [
+        "/workspace/agent_mcp/workflow_demo/work/exprun2/exprun.py --state-dir /workspace/agent_mcp/workflow_demo/work/exprun2/.exprun_state ledger --job {job}"
+      ],
+      "mode": "sync",
+      "timeout": 30,
+      "max_output": 60000,
+      "redact": true,
+      "truncate": "tail"
+    },
+    "exprun_confirm": {
+      "name": "exprun_confirm",
+      "level": "spend",
+      "doc": "核对流程记录中的 HUMAN 花钱批准并在账本预留 cost_cap_cny",
+      "params": {
+        "job": {
+          "type": "text",
+          "required": true,
+          "max_len": 64,
+          "pattern": "[a-z0-9][a-z0-9_-]{2,63}"
+        },
+        "trace": {
+          "type": "path",
+          "required": true,
+          "roots": [
+            "/"
+          ],
+          "glob": "*",
+          "deny": [
+            "*/.git/*",
+            "*/.config/*",
+            "*/.codex/*",
+            "*/.claude/*"
+          ]
+        }
+      },
+      "cwd": "/workspace/agent_mcp",
+      "steps": [
+        "/workspace/agent_mcp/workflow_demo/work/exprun2/exprun.py --state-dir /workspace/agent_mcp/workflow_demo/work/exprun2/.exprun_state confirm --job {job} --trace {trace}"
+      ],
+      "mode": "sync",
+      "timeout": 30,
+      "max_output": 60000,
+      "redact": true,
+      "truncate": "tail"
+    },
+    "exprun_submit": {
+      "name": "exprun_submit",
+      "level": "spend",
+      "doc": "在 job 锁内校验绑定与预留后向目标平台提交运行",
+      "params": {
+        "job": {
+          "type": "text",
+          "required": true,
+          "max_len": 64,
+          "pattern": "[a-z0-9][a-z0-9_-]{2,63}"
+        }
+      },
+      "cwd": "/workspace/agent_mcp",
+      "steps": [
+        "/workspace/agent_mcp/workflow_demo/work/exprun2/exprun.py --state-dir /workspace/agent_mcp/workflow_demo/work/exprun2/.exprun_state submit --job {job}"
+      ],
+      "mode": "sync",
+      "timeout": 60,
+      "max_output": 60000,
+      "redact": true,
+      "truncate": "tail"
+    },
+    "exprun_retry": {
+      "name": "exprun_retry",
+      "level": "spend",
+      "doc": "对 SUBMITTING/SUBMIT_FAILED 任务先按远端认领或重新提交（不消耗新批准）",
+      "params": {
+        "job": {
+          "type": "text",
+          "required": true,
+          "max_len": 64,
+          "pattern": "[a-z0-9][a-z0-9_-]{2,63}"
+        }
+      },
+      "cwd": "/workspace/agent_mcp",
+      "steps": [
+        "/workspace/agent_mcp/workflow_demo/work/exprun2/exprun.py --state-dir /workspace/agent_mcp/workflow_demo/work/exprun2/.exprun_state retry --job {job}"
+      ],
+      "mode": "sync",
+      "timeout": 60,
+      "max_output": 60000,
+      "redact": true,
+      "truncate": "tail"
+    },
+    "exprun_fetch": {
+      "name": "exprun_fetch",
+      "level": "write",
+      "doc": "分段取回远端运行产出到本地 dest（支持断点续传，单次最多 budget_seconds 秒）",
+      "params": {
+        "job": {
+          "type": "text",
+          "required": true,
+          "max_len": 64,
+          "pattern": "[a-z0-9][a-z0-9_-]{2,63}"
+        },
+        "dest": {
+          "type": "path",
+          "required": true,
+          "roots": [
+            "/"
+          ],
+          "glob": "*",
+          "deny": [
+            "*/.git/*",
+            "*/.config/*",
+            "*/.codex/*",
+            "*/.claude/*"
+          ]
+        },
+        "budget_seconds": {
+          "type": "int",
+          "min": 1,
+          "max": 90,
+          "default": 90
+        }
+      },
+      "cwd": "/workspace/agent_mcp",
+      "steps": [
+        "/workspace/agent_mcp/workflow_demo/work/exprun2/exprun.py --state-dir /workspace/agent_mcp/workflow_demo/work/exprun2/.exprun_state fetch --job {job} --dest {dest} --budget-seconds {budget_seconds}"
+      ],
+      "mode": "sync",
+      "timeout": 120,
+      "max_output": 60000,
+      "redact": true,
+      "truncate": "tail"
+    },
+    "exprun_stop": {
+      "name": "exprun_stop",
+      "level": "write",
+      "doc": "幂等停机并落定或释放对应账本条目，将任务置为 STOPPED",
+      "params": {
+        "job": {
+          "type": "text",
+          "required": true,
+          "max_len": 64,
+          "pattern": "[a-z0-9][a-z0-9_-]{2,63}"
+        }
+      },
+      "cwd": "/workspace/agent_mcp",
+      "steps": [
+        "/workspace/agent_mcp/workflow_demo/work/exprun2/exprun.py --state-dir /workspace/agent_mcp/workflow_demo/work/exprun2/.exprun_state stop --job {job}"
+      ],
+      "mode": "sync",
+      "timeout": 60,
+      "max_output": 60000,
+      "redact": true,
+      "truncate": "tail"
+    }
+  },
+  "workflow_allow": [
+    "exprun_manifest_build",
+    "exprun_manifest_verify",
+    "exprun_preflight",
+    "exprun_prereg_check",
+    "exprun_status",
+    "exprun_watch",
+    "exprun_ledger",
+    "exprun_confirm",
+    "exprun_submit",
+    "exprun_retry",
+    "exprun_fetch",
+    "exprun_stop"
+  ]
+}

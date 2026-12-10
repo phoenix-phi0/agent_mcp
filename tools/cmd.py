@@ -213,7 +213,14 @@ def _command(table, name):
     return next((c for c in table['commands'] if c['name'] == name), None)
 
 
+# 花钱级（spend，如 exprun_confirm / exprun_submit / exprun_retry）只有编排流程能调：
+# 别的调用方即使表里 levels 写了 spend、或 allow 里点了名，也不放行；job start 代理启动同样走这里。
+SPEND_CALLERS = frozenset({'workflow'})
+
+
 def _allowed(table, caller, command):
+    if command['level'] == 'spend' and caller not in SPEND_CALLERS:
+        return False
     policy = table.get('callers', {}).get(caller, {})
     return command['level'] in policy.get('levels', []) or command['name'] in policy.get('allow', [])
 

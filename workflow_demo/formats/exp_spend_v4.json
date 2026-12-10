@@ -1,0 +1,23 @@
+{
+ "title": "exp_spend_v4",
+ "type": "object",
+ "description": "花钱步骤执行前人的确认：同意就执行；不同意这一步不做，流程到此停下（后面的步骤都不做），写实验总表。",
+ "additionalProperties": false,
+ "required": ["decide", "note"],
+ "properties": {
+  "decide": {"enum": ["同意", "不同意"]},
+  "note": {"type": "string", "minLength": 1, "description": "说明：同意时可以写花费上限；不同意写原因"},
+  "cost_cap_cny": {"type": "number", "minimum": 0, "description": "花费上限（元，人民币）；decide 为同意时必填且 > 0 且 <= 1000"}
+ },
+ "allOf": [
+  {
+   "if": {"properties": {"decide": {"const": "同意"}}, "required": ["decide"]},
+   "then": {
+    "required": ["cost_cap_cny"],
+    "properties": {
+     "cost_cap_cny": {"exclusiveMinimum": 0, "maximum": 1000}
+    }
+   }
+  }
+ ]
+}

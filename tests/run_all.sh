@@ -277,6 +277,9 @@ run 路由agy     $PY tests/tools/test_llm_router_agy.py
 run Landlock包装器 $PY tests/tools/test_landlock_exec.py
 run agy写沙箱   $PY tests/tools/test_agy_sandbox.py
 run 指令执行器 $PY tests/tools/test_cmd.py
+run exprun合入   $PY tests/tools/test_exprun_merge.py
+# tools/exprun 自带的 pytest（约 45 秒，约 700 个用例，全离线、stub 平台）；-p no:cacheprovider 不在源码树里留 .pytest_cache
+LIMIT=300 run exprun自测 bash -c "cd $M/tools/exprun && $PY -m pytest -q -p no:cacheprovider"
 run 任务书机器人 $PY tests/tools/test_build_task_prompt.py
 run HTN诊断    $PY tests/tools/test_htn_diag.py
 run kfinish机器人 $PY tests/tools/test_kfinish.py
