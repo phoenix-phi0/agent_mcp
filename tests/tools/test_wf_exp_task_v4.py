@@ -15,8 +15,12 @@ b. 一件花钱子任务的完整路径：manifest_build → manifest_verify →
 c. 人不同意 → 不调 confirm / submit，直接收尾（中止）；同意却不写 cost_cap_cny：格式不收，仍停在花钱确认。
 d. 没有同意的花钱确认记录，exprun_confirm 不放行、exprun_submit 不会发生；流程里 confirm 失败（预检没过）就不提交。
 e. 同意时按已提交的 exp_spend_v4 格式交 cost_cap_cny=10（不依赖默认值），账本预留就是 10。
-f. v4.wf 没有「二级调度派花钱提交就拦下」这条规则（只拦预登记冻结、判线、碰留出数据）：二级调度派的花钱提交照样停在花钱确认，
-   人不同意就不提交。
+f. 二级调度派花钱提交（提交运行 / spend=是）：流程直接拦下（同预登记冻结、判线、碰留出数据），不进花钱确认、不调 exprun，
+   done 里记 refused 和拦下原因，交回总调度，总调度看得到。
+g. 运行中超额（stub 显式单价 6 元/时 + control.json 模拟已运行 7200 秒）：watch 报 COST_LIMIT_EXCEEDED → 不再查状态，
+   立刻 超费停机（exprun_stop）→ 超费取回 → 停止任务（幂等）→ 账本，done 里有「超费停机」，没有重试、只提交 1 次。
+h. 超费后 stop 报 PLATFORM_UNSUPPORTED（临时指令表把 exprun_stop 换成只打这行结果的假脚本）：不卡住，done 里写明
+   「靠工具到点自停」，交回调度、走完收尾。
 另：没冻结预登记就提交运行 → 核对预登记报错停下，不问花钱、没有预留和提交。
 """
 import copy
@@ -270,21 +274,97 @@ def run():
               and not (state / 'stub_remote' / 'calls.jsonl').exists(), '(d) 没有预留、没有提交')
         check('PREFLIGHT_STALE' in c.calls[5]['prompt'], '(d) 调度在 done 里看得到 confirm 为什么没过')
 
-        # f：二级调度派花钱提交 —— v4.wf 不拦（只拦预登记冻结、判线、碰留出数据），照样先停在花钱确认，人不同意就不提交
+        # f：二级调度派花钱提交 → 流程拦下交回总调度：不进花钱确认、不调 exprun
         state = use_table(tmp / 'f')
         demo, d = setup(tmp / 'f')
         remote_done(state)
         big = st('跑一次 stub 训练并取回', '汇总', ['metrics.json'])
-        c = client([OUTLINE] + freeze() + [dict(job(big), complexity='复杂'), job(spend_step()), ledger(status='中止'), REPORT])
+        c = client([OUTLINE] + freeze() + [dict(job(big), complexity='复杂'), job(spend_step('二级派的提交')),
+                                           finish('花钱提交被拦，答不了'), acc(), ledger(status='中止'), REPORT])
         s = v3.go(start(demo, c), c)
-        pd = s.get('pending', {})
         ns = names(s)
-        check(s['status'] == 'waiting' and pd.get('name') == '花钱确认' and '二级调度' in ns
-              and roles(s)[ns.index('二级调度')] == 'EXP_PLANNER',
-              f'(f) 二级调度派的花钱提交：流程不拦，但照样停在花钱确认等人（{pd.get("name")} {ns}）')
-        s = submit(s, {'decide': '不同意', 'note': '二级调度派的，不跑'}, c)
-        check(s['status'] == 'done' and '提交运行' not in names(s) and job_record(state)['state'] == 'NEW',
-              f'(f) 人不同意：不提交，收尾（{names(s)}）')
+        check(s['status'] == 'done' and '二级调度' in ns and roles(s)[ns.index('二级调度')] == 'EXP_PLANNER'
+              and ns[ns.index('二级调度') + 1] == '调度',
+              f'(f) 二级调度派花钱提交：流程拦下，下一步回到总调度（{ns} {s.get("error")}）')
+        check(not {'执行前检查', '花钱确认', '生成清单', '确认预留', '提交运行'} & set(ns[ns.index('二级调度'):])
+              and job_record(state) is None and not (state / 'stub_remote' / 'calls.jsonl').exists(),
+              f'(f) 被拦的提交没进花钱确认、没调任何 exprun 指令（{ns}）')
+        disp = c.calls[6]['prompt']
+        check(roles(s)[ns.index('二级调度') + 1] == 'EXP_DISPATCHER' and '二级调度越权已拦下' in disp
+              and '二级派的提交' in disp and 'refused' in disp,
+              '(f) 总调度在 done 里看得到被拦的子任务和拦下原因')
+        check(len(c.calls) == 10 and rows(d)[0]['status'] == '中止', f'(f) 之后照常整体验收、收尾（{len(c.calls)}）')
+
+        # g：运行中超额 → 超费停机（exprun_stop）→ 取回已有产出 → 账本，done 里有超费停机，不重试
+        priced = dict(copy.deepcopy(SPEC), resources={'price_cny_per_hour': 6.0})
+
+        def over_cost(key):
+            state = use_table(tmp / key)
+            demo, d = setup(tmp / key)
+            (d / 'jobs' / JOB / 'job_spec.json').write_text(json.dumps(priced, ensure_ascii=False), encoding='utf-8')
+            run = state / 'stub_remote' / 'runs' / f'stub-{JOB}-1'
+            (run / 'outputs').mkdir(parents=True)
+            (run / 'run.json').write_text(json.dumps({'job': JOB, 'attempt': 1, 'phase': 'RUNNING', 'instance_alive': True,
+                                                      'self_stop': False}), encoding='utf-8')
+            (run / 'outputs' / 'metrics.json').write_text(METRICS, encoding='utf-8')
+            # 平台报已运行 7200 秒：6 元/时 × 2 时 = 12 元，超过本次允许额度（max_hours=1 → 6 元）
+            (state / 'stub_remote' / 'control.json').write_text(json.dumps({'elapsed_seconds': 7200}), encoding='utf-8')
+            step = spend_step()
+            step['job_spec'] = copy.deepcopy(priced)
+            c = client([OUTLINE] + freeze() + [job(step), finish('超费停了，答不了'), acc(), ledger(status='中止'), REPORT])
+            return state, demo, d, c
+
+        state, demo, d, c = over_cost('g_over')
+        s = v3.go(start(demo, c), c)
+        s = submit(s, AGREE, c)
+        ns = names(s)
+        i = ns.index('确认预留')
+        tail = ns[i:ns.index('执行后检查', i) + 1]
+        check(s['status'] == 'done' and tail == ['确认预留', '提交运行', '等待运行', '超费停机', '超费取回', '停止任务',
+                                                 '查询账本', '执行后检查'],
+              f'(g) watch 超额后不再查状态，立刻超费停机、取回、账本（{tail} {s.get("error")}）')
+        wt_, ostp, ldg = records(s, '等待运行')[-1], records(s, '超费停机')[-1], records(s, '查询账本')[-1]
+        check(wt_['状态'] == '失败' and wt_['data']['code'] == 'COST_LIMIT_EXCEEDED' and wt_['data']['action'] == 'stop',
+              f'(g) exprun_watch 报 COST_LIMIT_EXCEEDED、action=stop（{wt_["data"]}）')
+        check(ostp['状态'] == '成功' and ostp['data']['detail']['state'] == 'STOPPED' and ostp['data']['detail']['instance_stopped'] is True,
+              f'(g) 超费停机：exprun_stop 停了实例（{ostp["data"]}）')
+        calls = [json.loads(x) for x in (state / 'stub_remote' / 'calls.jsonl').read_text(encoding='utf-8').splitlines()]
+        jr = job_record(state)
+        check('重试提交' not in ns and ns.count('提交运行') == 1 and jr['attempt'] == 1 and jr['state'] == 'STOPPED'
+              and [x['op'] for x in calls] == ['stop'],
+              f'(g) 没有自动重试：只提交 1 次，平台只收到 1 次停机（{calls} {jr}）')
+        ents = ldg['data']['detail']['entries']
+        check((d / 'metrics.json').read_text(encoding='utf-8') == METRICS and len(ents) == 1 and ents[0]['state'] == 'SETTLED',
+              f'(g) 取回了已有产出，账本一条、已结算（{ents}）')
+        disp = c.calls[5]['prompt']
+        check('超费停机' in disp and 'COST_LIMIT_EXCEEDED' in disp and 'SETTLED' in disp and '靠工具到点自停' not in disp,
+              '(g) 调度在 done 里看得到超费停机和账本结果')
+
+        # h：超费后 stop 报 PLATFORM_UNSUPPORTED（Colab 停不下）→ 不卡住，记「靠工具到点自停」，交回调度
+        state, demo, d, c = over_cost('h_over')
+        fake = tmp / 'h_over' / 'fake_stop.py'
+        fake.write_text('import json, sys\nprint(json.dumps({"ok": False, "code": "PLATFORM_UNSUPPORTED", "retryable": False, '
+                        '"action": "ask_human", "detail": {"platform": "colab", "op": "stop", "reason": "tool_has_no_stop"}}))\n'
+                        'sys.exit(1)\n', encoding='utf-8')
+        tp = _pl.Path(os.environ['CMD_TABLE'])
+        table = json.loads(tp.read_text(encoding='utf-8'))
+        for cm in table['commands']:
+            if cm['name'] == 'exprun_stop':
+                cm['steps'] = [f'{shlex.quote(sys.executable)} {shlex.quote(str(fake))}']
+        tp.write_text(json.dumps(table, ensure_ascii=False), encoding='utf-8')
+        s = v3.go(start(demo, c), c)
+        s = submit(s, AGREE, c)
+        ns = names(s)
+        ostp = records(s, '超费停机')[-1]
+        check(s['status'] == 'done' and ostp['状态'] == '失败' and ostp['data']['code'] == 'PLATFORM_UNSUPPORTED'
+              and '查询账本' in ns and '重试提交' not in ns and ns.count('提交运行') == 1,
+              f'(h) stop 报 PLATFORM_UNSUPPORTED：不卡住、不重试，照常记账本（{ns} {s.get("error")}）')
+        disp = c.calls[5]['prompt']
+        i = ns.index('超费停机')
+        check(ns[i:i + 3] == ['超费停机', '超费取回', '停止任务'] and ns[ns.index('执行后检查', i) + 1] == '调度'
+              and '靠工具到点自停' in disp and 'PLATFORM_UNSUPPORTED' in disp,
+              '(h) 交回调度，done 里写明靠工具到点自停')
+        check(job_record(state)['attempt'] == 1 and len(ledger_entries(state)) == 1, '(h) 只提交 1 次、账本 1 条')
 
         # 没冻结预登记就提交运行：核对预登记报错停下（不碰留出数据的清单不带 prereg），不问花钱、没有预留和提交
         state = use_table(tmp / 'g')

@@ -6,7 +6,7 @@
  "required": ["action", "why", "progress"],
  "properties": {
   "action": {"enum": ["派活", "问人", "完成", "上报"],
-             "description": "上报只给二级调度用：父任务做不了、要越权（预登记冻结、判线、碰留出数据）或者要人拍板时，把原因写在 why，交回总调度"},
+             "description": "上报只给二级调度用：父任务做不了、要越权（预登记冻结、花钱提交即提交运行或 spend=是、判线、碰留出数据；二级派了流程直接拦下交回总调度）或者要人拍板时，把原因写在 why，交回总调度"},
   "complexity": {"enum": ["简单", "复杂"],
                  "description": "总调度派活时写：简单 = 工程师一次做完；复杂 = 交二级调度拆成子任务。预登记冻结、花钱提交、碰留出数据、判线只能是简单。二级调度派的都按简单做"},
   "agent": {"enum": ["EXP_ENGINEER_LITE", "EXP_ENGINEER", "EXP_ENGINEER_SENIOR"],

@@ -6,7 +6,8 @@
 #   二级调度（{subplanner}，默认 EXP_PLANNER，sonnet@high）把父任务拆成子任务一件件派（都按简单执行），
 #   两层调度派给工程师的子任务都按难度配卡（nx.agent）：EXP_ENGINEER_LITE（haiku）/ EXP_ENGINEER（sonnet@high）/ EXP_ENGINEER_SENIOR（opus@high），不写用 EXP_ENGINEER；
 #     完成时交「子目标验收」（ACCEPTOR 按父任务的完成标准判，不过意见交回二级调度，连着 3 次不过就交回总调度）；
-#     做不了、要越权（预登记冻结、判线、碰留出数据只能由总调度派，二级派了流程直接拦下交回）或要人拍板就上报给总调度。
+#     做不了、要越权（预登记冻结、花钱提交（提交运行或 spend=是）、判线、碰留出数据只能由总调度派，二级派了流程直接拦下、
+#     不进花钱确认、不调 exprun，done 里记 refused 和 blocked 原因交回总调度）或要人拍板就上报给总调度。
 #   派活 → 和 v2 一样的机器关口：执行前检查（预登记、留出集每轮一次、标了不花钱却有费用）→ 花钱的先确认
 #          → 按类型交工程师 / 取回员 / 本机测试 / 人 → 执行后检查（输出在不在、凭证、冻结哈希、判线复算）
 #          → 预登记冻结、判线、碰留出数据、或调度要求 verify 的子任务，交独立验收（ACCEPTOR，把握低换 ACCEPTOR_SENIOR，抽查依据）
@@ -23,6 +24,10 @@
 #   生成清单只有碰留出数据时才带 allow_holdout 和 prereg——exprun 要求这三个要么都给要么都不给）、
 #   实验目录下 jobs/<job>/job_spec.json（和 step.job_spec 一致）与 jobs/<job>/requirements.lock（preflight 只认文件路径）。
 #   每轮开头清空这些指令记录，跑完记进 done（只留 状态 和 data），调度看得到提交、取回、账本的结果。
+#   超费自动停（会议 20261210-100858 决议：看门狗强制关机不经 confirm 和预算检查）：等待运行 / 查询状态的 data.code
+#   为 COST_LIMIT_EXCEEDED（exprun 只报 action=stop、本身不停机）时不再查询、不再等，立刻「超费停机」调 exprun_stop，
+#   再「超费取回」已有产出，之后照常 停止任务（幂等）→ 查询账本；done 里 overcost 写「超费停机」，overstop 是这次停机结果；
+#   不自动重试。stop 报 PLATFORM_UNSUPPORTED（Colab 会话停不下）时不卡住：overcost 写明「靠工具到点自停」，照常交回调度。
 清空 frozen
 清空 holdouts
 清空 done
@@ -59,6 +64,9 @@
     清空 ft
     清空 stp
     清空 ldg
+    清空 ostp
+    清空 over
+    清空 blk
     如果 sub.0 为空
         调度
             任务 你是实验 {plan.id} 的总调度（技能「调度怎么派活」）。需求原文：{content}。预算：{budget}。参考文本 plan 是提纲（可以偏离，按实际情况来），done 是已经做的子任务（按先后，含结果、机器检查、验收和没过的地方 bad），rulings 是本轮已定的口径（以它为准），prereg 是已冻结的预登记，holdouts 是碰过的留出数据，feedback 是整体验收没过时的意见。决定下一件事：派活就给一个子任务 step 并判断复杂度 complexity（简单 = 工程师一次做完；复杂 = 交二级调度拆，写清目标和整段的完成标准；预登记冻结、花钱的提交、碰留出数据的评测、判线只能是简单、由你亲自派）；简单的再按难度配卡 agent：EXP_ENGINEER_LITE（haiku，便宜）做照现成脚本跑、照抄数字、改一两处参数、核对文件，EXP_ENGINEER（sonnet）做一般的写脚本加冒烟、提交、汇总，EXP_ENGINEER_SENIOR（opus，贵）做跨多个脚本的改动、评测/训练代码正确性、泄漏与口径细节、疑难失败；上一件因为能力不够没过就升一档（字段同实验步骤清单的一步；一件可以包含写代码、冒烟、修到冒烟通过；花钱的提交、预登记冻结、碰留出数据的评测、判线各自单独一件；判线和碰留出数据之前必须已有预登记冻结；留出数据每轮只评一次、评过不能再评；花钱的标 spend=是；提交运行由 exprun 指令执行、不交工程师：step 带 job_spec，之前要已有预登记冻结（PREREG.json 带 eval_scope.by_set），并已有子任务把 job_spec 原样写进 jobs/<job>/job_spec.json、依赖锁写进 jobs/<job>/requirements.lock，取回的文件落在实验目录里，done 里有提交、取回和账本的结果）。上一件没过就看 bad 决定是改了再做、换个做法还是问人。只有遇到要改已冻结的预登记、超出预算、需求和预登记互相矛盾、或 rulings 和需求都定不了的取舍时才问人。需求已经回答了（判线做完、报告要的数字都在 done 里），或者确定答不了，就写完成和结论。实验目录 work/{project}，只读；不写凭证
@@ -68,7 +76,7 @@
             记录 nx
     如果 sub.0 不为空
         二级调度
-            任务 你是实验 {plan.id} 的二级调度。父任务是参考文本 parent（目标在 detail，完成标准：{sub.0.acceptance}），总调度为什么派它见 why。需求原文：{content}。预算：{budget}。把父任务拆成子任务一件件派：每次派一件（step，字段同实验步骤清单的一步，工程师一次做完并自测；花钱的标 spend=是；提交运行由 exprun 指令执行，要求同总调度：带 job_spec，jobs/<job>/job_spec.json 和 requirements.lock 已写好、预登记已冻结），并按难度配卡 agent（EXP_ENGINEER_LITE 便宜档做机械活、EXP_ENGINEER 做一般活、EXP_ENGINEER_SENIOR 做难活；没过且像是能力不够就升一档），看 done 里上一件的结果（bad 是没过的地方）再决定下一件。父任务的完成标准都满足了就写完成和结论（会有独立验收按完成标准判，没过的意见在 parent_feedback）。预登记冻结、判线、碰留出数据的评测不归你派；做不了、要越权、或者要人拍板，就写上报并在 why 写清原因，交回总调度。rulings 是本轮已定的口径（以它为准）。实验目录 work/{project}，只读；不写凭证
+            任务 你是实验 {plan.id} 的二级调度。父任务是参考文本 parent（目标在 detail，完成标准：{sub.0.acceptance}），总调度为什么派它见 why。需求原文：{content}。预算：{budget}。把父任务拆成子任务一件件派：每次派一件（step，字段同实验步骤清单的一步，工程师一次做完并自测；花钱的标 spend=是；提交运行由 exprun 指令执行，要求同总调度：带 job_spec，jobs/<job>/job_spec.json 和 requirements.lock 已写好、预登记已冻结），并按难度配卡 agent（EXP_ENGINEER_LITE 便宜档做机械活、EXP_ENGINEER 做一般活、EXP_ENGINEER_SENIOR 做难活；没过且像是能力不够就升一档），看 done 里上一件的结果（bad 是没过的地方）再决定下一件。父任务的完成标准都满足了就写完成和结论（会有独立验收按完成标准判，没过的意见在 parent_feedback）。预登记冻结、花钱的提交（提交运行或 spend=是，要人确认花钱、由 exprun 提交）、判线、碰留出数据的评测不归你派，派了流程会直接拦下交回总调度；做不了、要越权、或者要人拍板，就写上报并在 why 写清原因，交回总调度。rulings 是本轮已定的口径（以它为准）。实验目录 work/{project}，只读；不写凭证
             角色 {subplanner 或 EXP_PLANNER}
             文本 parent=sub.0 why=sub.1 done rulings prereg=frozen parent_feedback=subfb plan
             格式 exp_next_v4
@@ -98,8 +106,9 @@
             跳转 loop 最大 1000
     如果 nx.action == 派活
         存储 cur nx.step
-        如果 sub.0 不为空 且 (cur.0.holdout == 是 或 cur.0.type == 判线 或 cur.0.type == 预登记冻结)
-            存储 done name=cur.0.name type=cur.0.type parent=sub.0 refused=cur.0
+        如果 sub.0 不为空 且 (cur.0.holdout == 是 或 cur.0.type == 判线 或 cur.0.type == 预登记冻结 或 cur.0.type == 提交运行 或 cur.0.spend == 是)
+            存储 blk 二级调度越权已拦下：预登记冻结、花钱提交（提交运行或spend=是）、碰留出数据、判线只能由总调度亲自派；这件没执行、没进花钱确认、没调exprun，交回总调度
+            存储 done name=cur.0.name type=cur.0.type parent=sub.0 refused=cur.0 blocked=blk
             清空 sub
             清空 subfb
             清空 subfins
@@ -152,18 +161,33 @@
                         等待运行
                             指令 exprun_watch job={cur.0.job_spec.job} max_seconds=150 interval=10
                             记录 wt
-                        查询状态
-                            指令 exprun_status job={cur.0.job_spec.job}
-                            记录 st
-                        如果 st.data.detail.state == RUNNING
-                            跳转 watch_loop 最大 100
-                        如果 st.data.detail.state == DONE
-                            标记:fetch_loop
-                            取回结果
+                        如果 wt.data.code != COST_LIMIT_EXCEEDED
+                            查询状态
+                                指令 exprun_status job={cur.0.job_spec.job}
+                                记录 st
+                            如果 st.data.detail.state == RUNNING
+                                跳转 watch_loop 最大 100
+                            如果 st.data.detail.state == DONE
+                                标记:fetch_loop
+                                取回结果
+                                    指令 exprun_fetch job={cur.0.job_spec.job} dest={dir} budget_seconds=90
+                                    记录 ft
+                                如果 ft.data.code == PARTIAL
+                                    跳转 fetch_loop 最大 100
+                        如果 wt.data.code == COST_LIMIT_EXCEEDED 或 st.data.code == COST_LIMIT_EXCEEDED
+                            超费停机
+                                指令 exprun_stop job={cur.0.job_spec.job}
+                                记录 ostp
+                            如果 ostp.data.code == PLATFORM_UNSUPPORTED
+                                存储 over 超费停机：估算花费达额度（COST_LIMIT_EXCEEDED），exprun_stop报PLATFORM_UNSUPPORTED停不下，靠工具到点自停；没有自动重试，账本见ledger
+                            如果 ostp.data.code != PLATFORM_UNSUPPORTED
+                                存储 over 超费停机：估算花费达额度（COST_LIMIT_EXCEEDED），已调exprun_stop强制关机（不经confirm和预算检查）；没有自动重试，账本见ledger
+                            标记:ofetch_loop
+                            超费取回
                                 指令 exprun_fetch job={cur.0.job_spec.job} dest={dir} budget_seconds=90
                                 记录 ft
                             如果 ft.data.code == PARTIAL
-                                跳转 fetch_loop 最大 100
+                                跳转 ofetch_loop 最大 100
                     停止任务
                         指令 exprun_stop job={cur.0.job_spec.job}
                         记录 stp
@@ -229,7 +253,7 @@
                     存储 bad acc
             如果 cur.0.type == 预登记冻结 且 post.状态 == 成功 且 bad.0 为空
                 存储 frozen post.data.prereg
-            存储 done name=cur.0.name type=cur.0.type step=cur.0 result=r check=post.data review=acc bad=bad parent=sub manifest=mb[状态,data] preflight=pf[状态,data] prereg_check=pc[状态,data] confirm=cf[状态,data] submit=sub_res[状态,data] retry=retry_res[状态,data] fetch=ft[状态,data] stop=stp[状态,data] ledger=ldg[状态,data]
+            存储 done name=cur.0.name type=cur.0.type step=cur.0 result=r check=post.data review=acc bad=bad parent=sub manifest=mb[状态,data] preflight=pf[状态,data] prereg_check=pc[状态,data] confirm=cf[状态,data] submit=sub_res[状态,data] retry=retry_res[状态,data] fetch=ft[状态,data] stop=stp[状态,data] ledger=ldg[状态,data] overcost=over overstop=ostp[状态,data]
             如果 bad.0 为空
                 清空 fails
             如果 bad.0 不为空
