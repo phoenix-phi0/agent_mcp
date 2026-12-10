@@ -143,7 +143,14 @@ python3 -m venv .venv
   - `poll`：读工具任务目录 `rig/colab_out/<任务号>/`：没有 `DONE` → `RUNNING`；`DONE` 为「跑完」且入口退出码（`out_exprun_exit_code` 或 `run.log` 的 `EXPRUN_EXIT=`）为 0 → `DONE`，否则 `FAILED`（含开不了 GPU、启动失败、到点被截断）。
   - `list_outputs` / `read_output`：工具取回的 `out_<名字>` 文件（`/content/out/` 顶层、单个 ≤ 300KB），`path` 为去掉前缀的名字。
   - `stop`：工具没有停止子命令，会话未结束时抛 `PLATFORM_UNSUPPORTED`（需人处理或等到点自停）；已结束时幂等返回已停。
-  - 测试全部用假的工具脚本（`tests/test_colab_platform.py`），不调用真实 Colab、不花钱。AutoDL、Kaggle 仍为占位适配器，只同步了 `max_seconds` 参数。
+  - 测试全部用假的工具脚本（`tests/test_colab_platform.py`），不调用真实 Colab、不花钱。AutoDL 仍为占位适配器，只同步了 `max_seconds` 参数。
+- **Kaggle 真实适配器（`exprun/platforms/kaggle.py`）**：调用本项目现有工具 `config.KAGGLE_TOOL_PATH`（`rig/probe/kaggle_tool.py`，工作目录 `config.KAGGLE_TOOL_DIR`，任务目录 `config.KAGGLE_OUT_DIR` = `rig/kaggle_out/`），不自己实现 Kaggle 协议，不读任何凭证（凭证由 Kaggle CLI 自己读）。Kaggle 按 0 元（`config.FREE_PLATFORMS`），只受 `max_hours` 与下面的配额、会话上限限制。
+  - `submit`：先本地校验——`max_seconds` 超过 Kaggle 单次会话上限 12 小时（`config.KAGGLE_SESSION_MAX_SECONDS`）、`resources.gpu` 不在 `config.KAGGLE_ACCELERATORS`（`T4`/`T4x2` → `NvidiaTeslaT4`、`P100` → `NvidiaTeslaP100`，也接受右边的值；不写按 `T4`；TPU 等其他型号）、脚本 + 包超过工具嵌入模式上限 1MB（`config.KAGGLE_EMBED_MAX_BYTES`；更大走 dataset 模式，未实测，不支持）都报 `PLATFORM_UNSUPPORTED`。再调 `kaggle_tool.py budget` 读 `kaggle quota` 的 GPU 剩余时长：**剩余 < `max_seconds` 报 `PLATFORM_UNSUPPORTED`（`reason=gpu_quota_insufficient`），读不出剩余时长报 `PLATFORM_UNSUPPORTED`（`gpu_quota_unparsed`，`detail.output` 带原文），查询失败报 `PLATFORM_ERROR`（`quota_query_failed`）**，三种都不提交。然后把 manifest 文件和 `exprun_job_spec.json` 打成 `exprun_bundle.tar.gz`、生成 `exprun_run.sh`（放 `<state_dir>/kaggle/<job>-<attempt>/`），以 `KAGGLE_ACC=<加速器> KAGGLE_SLUG=<每个 (job, attempt) 一个 kernel> python3 kaggle_tool.py submit --timeout <max_seconds> <脚本> <包>` 提交，从输出取任务号 `kMMDD_HHMMSS` 作 `remote_id`（记在 `submit.json`，`find` 据此只读查找；工具超时时杀整个进程组，`find` 若看到提交之后新建、还没有 `spec.json` 的任务目录——push 被打断、远端有没有 kernel 不知道——报 `PLATFORM_UNSUPPORTED`（`submit_outcome_unknown`，带 slug）交人核对，不当作没提交去重提），并起后台 watcher `kaggle_tool.py wait <任务号> <ceil((max_seconds + 3600) / 60) 分钟>` 轮询并在结束后取回。
+  - `capabilities.self_stop = True`：`max_seconds` 经 `--timeout` 交给 `kernels push -t`，由 Kaggle 服务端到点结束（不依赖本机进程）；工具只在 CLI 的 `push --help` 有 `--timeout` 时才带 `-t`，适配器从工具输出的 push flags 判断本次是否带上，没带上就如实返回 `self_stop=False`（只剩 Kaggle 自身 12 小时会话上限）。
+  - `poll`：读任务目录：有 `DONE` → 内容为「kernel 状态 complete；脚本退出码 0」且取回的 `output/out/exit_code.txt` 为 0 才是 `DONE`，其余（error、cancel、退出码非 0 或未知、push 失败）`FAILED`；没有 `DONE` 且 watcher 还在写 `progress.log`（`config.KAGGLE_WATCH_STALE_SECONDS` 内）→ `RUNNING`；watcher 不在了（本机重启、到分钟数）就同步调一次 `wait <任务号> 0`（查一次状态，结束就取回），状态读不出报 `PLATFORM_ERROR`（`status_unknown`，可重试）。
+  - `list_outputs` / `read_output`：`DONE` 之后才列取回的 `<任务号>/output/out/` 下的文件（递归，路径相对它，不跟符号链接、不出目录）。
+  - `stop`：工具没有停止子命令、Kaggle CLI 也不能取消 kernel，未结束时抛 `PLATFORM_UNSUPPORTED`（靠 `-t` 到点自停）；已结束时幂等返回已停。
+  - 测试全部用假的工具脚本（`tests/test_kaggle_platform.py`），不调用真实 Kaggle。
 
 ---
 

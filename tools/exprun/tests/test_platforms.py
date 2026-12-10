@@ -19,11 +19,11 @@ from exprun.platforms.colab import ColabPlatform
 from exprun.platforms.kaggle import KagglePlatform
 from exprun.platforms.stub import HOOKS, StubPlatform
 
-# colab 已是真实适配器（调本项目 Colab 工具），测试见 tests/test_colab_platform.py。
-PLACEHOLDER_NAMES = ["autodl", "kaggle"]
+# colab、kaggle 已是真实适配器（调本项目现有工具），测试见 tests/test_colab_platform.py、
+# tests/test_kaggle_platform.py；只有 autodl 仍是占位。
+PLACEHOLDER_NAMES = ["autodl"]
 PLACEHOLDER_CLASSES = {
     "autodl": AutoDLPlatform,
-    "kaggle": KagglePlatform,
 }
 
 PLATFORM_DIR = pathlib.Path(__file__).resolve().parent.parent / "exprun" / "platforms"
@@ -43,6 +43,13 @@ def test_get_platform_returns_colab_adapter(tmp_path):
     platform = get_platform("colab", tmp_path)
     assert isinstance(platform, ColabPlatform)
     assert platform.name == "colab"
+
+
+def test_get_platform_returns_kaggle_adapter(tmp_path):
+    platform = get_platform("kaggle", tmp_path)
+    assert isinstance(platform, KagglePlatform)
+    assert platform.name == "kaggle"
+    assert platform.capabilities() == {"self_stop": True}
 
 
 @pytest.mark.parametrize("name", PLACEHOLDER_NAMES)

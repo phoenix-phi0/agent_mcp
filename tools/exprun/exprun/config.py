@@ -65,3 +65,36 @@ COLAB_OVERHEAD_SECONDS: int = 300
 COLAB_TOOL_TIMEOUT_SECONDS: int = 60
 # 工具单个上传文件上限（字节），与 colab_tool.py 的 5MB 检查一致。
 COLAB_MAX_UPLOAD_BYTES: int = 5_000_000
+
+# ---------------------------------------------------------------------------
+# Kaggle 真实适配器调用的本项目现有工具（只调用，不修改）
+# ---------------------------------------------------------------------------
+
+# 工具所在目录（rig/probe），也是调工具时的工作目录（README_kaggle.md：在 rig/probe/ 下运行）。
+KAGGLE_TOOL_DIR: pathlib.Path = COLAB_RIG_DIR / "probe"
+# kaggle_tool.py：submit [--timeout 秒] <脚本.sh> [文件 ...] / wait <任务号> [分钟] / status / budget。
+KAGGLE_TOOL_PATH: pathlib.Path = KAGGLE_TOOL_DIR / "kaggle_tool.py"
+# 工具的任务目录（kaggle_tool.py 的 JOBS = rig/kaggle_out）：
+# <任务号>/{spec.json,progress.log,DONE,run.log,kernel_log.txt,output/out/...}。
+KAGGLE_OUT_DIR: pathlib.Path = COLAB_RIG_DIR / "kaggle_out"
+# 调工具用的解释器。
+KAGGLE_PYTHON: str = "python3"
+# resources.gpu → 工具的 KAGGLE_ACC（kernel machine_shape）。不写 gpu 按 T4（工具默认，Kaggle 的 T4 只有 ×2）。
+# 也接受这里的取值本身（如 "NvidiaTeslaT4"）；其他型号与 TPU 报 PLATFORM_UNSUPPORTED。
+KAGGLE_ACCELERATORS: dict[str, str] = {"T4": "NvidiaTeslaT4", "T4x2": "NvidiaTeslaT4", "P100": "NvidiaTeslaP100"}
+KAGGLE_DEFAULT_GPU: str = "T4"
+# Kaggle 单次会话最长 12 小时（README_kaggle.md）；max_seconds 超过它就拒绝提交（跑不完）。
+KAGGLE_SESSION_MAX_SECONDS: int = 12 * 3600
+# 工具嵌入模式上限（kaggle_tool.py EMBED_MAX）：脚本 + 包合计不超过它才走嵌入；
+# 更大会走私有 dataset 模式（上传慢、未实测），适配器不支持，报 PLATFORM_UNSUPPORTED。
+KAGGLE_EMBED_MAX_BYTES: int = 1_000_000
+# 调工具 budget（kaggle quota）的本地超时（秒）。
+KAGGLE_QUOTA_TIMEOUT_SECONDS: int = 20
+# 调工具 submit 的本地超时（秒）；嵌入模式只推一次 kernel。exprun_submit 命令超时 60 秒，两步合计须小于它。
+KAGGLE_TOOL_SUBMIT_TIMEOUT_SECONDS: int = 30
+# poll 后备刷新（同步调 `wait <任务号> 0`：查一次状态，结束了就取回）的本地超时（秒）；exprun_status 命令超时 60 秒。
+KAGGLE_TOOL_POLL_TIMEOUT_SECONDS: int = 40
+# 后台 watcher（submit 后起的 `wait <任务号> <分钟>`）在 max_seconds 之外多等的秒数（排队 + 取回）。
+KAGGLE_WATCH_SLACK_SECONDS: int = 3600
+# 任务目录 progress.log 超过这么久没更新（watcher 每 ≤30 秒写一行），poll 就自己同步刷新一次。
+KAGGLE_WATCH_STALE_SECONDS: int = 300
