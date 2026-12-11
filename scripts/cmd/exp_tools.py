@@ -253,7 +253,10 @@ def after(root, step, frozen, rnd, result_text):
         violations.append(f'结果里有像凭证的内容（{"、".join(cats)}），不打印；删掉凭证再交')
     # 本机检查：结果是 dir_test 的输出；别的类型是 exp_step
     if kind == '本机检查':
-        if result and result.get('状态') == '失败':
+        if not str(step.get('test') or '').strip():
+            problems.append('本机检查只由机器跑 step.test，流程不派工程师；test 为空等于什么都没执行。'
+                            '要跑脚本、改文件，类型写「写代码」或「汇总」')
+        elif result and result.get('状态') == '失败':
             problems.append('本机测试没过：' + str(result.get('结果', ''))[-500:])
     elif result.get('status') == '等待中' and kind == '提交运行':
         pass                         # 已提交、还在跑：后面的监控取回步接着等

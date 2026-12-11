@@ -2,7 +2,7 @@
   "model": "cli:claude/haiku",
   "cost": 1,
   "category": "实现",
-  "description": "实验工程师便宜档（haiku）。和 EXP_ENGINEER 同样的权限和技能，做简单、机械、写得很清楚的子任务：跑现成脚本、汇总照抄数字、改一两处参数、核对文件和哈希。用于 exp_task_v3.wf，由调度按难度指派（格式 exp_step）。",
+  "description": "实验工程师便宜档（haiku）。和 EXP_ENGINEER 同样的权限和技能，默认档，做需求写清楚的子任务：跑现成脚本、照抄数字汇总、改参数、核对文件和哈希；输入输出写清楚的单文件新脚本连单测、单个脚本里写明确的逻辑修改、按给定口径对比结果、原因已明的报错修复。需求含糊、跨文件、评测口径和疑难排查给更高档。用于 exp_task_v3/v4.wf，由调度按难度指派（格式 exp_step）。",
   "packages": [],
   "skills": [
     "skills/experiment_step.md"

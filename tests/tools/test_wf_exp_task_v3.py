@@ -210,6 +210,21 @@ def run():
             desc = json.loads((wd / 'formats' / fn).read_text(encoding='utf-8'))['properties']['agent']['description']
             check('默认往便宜派' in desc and 'EXP_ENGINEER_LITE（haiku，成本 1）= 默认档' in desc and '@high' not in desc,
                   f'{fn} 的 agent 说明写明默认档是 LITE、不再写 @high')
+        check(all('「本机检查」只由机器跑 step.test' in t for t in texts),
+              '三份调度技能都写明「本机检查」不派工程师、要改文件写「写代码 / 汇总」')
+
+        # 本机检查没写 test：流程不派工程师、什么都没执行，执行后检查要报问题，不能当成功
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('exp_tools_t', ROOT / 'scripts/cmd/exp_tools.py')
+        et = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(et)
+        tdir = tmp / 'etx'
+        tdir.mkdir(parents=True, exist_ok=True)
+        _, probs, _ = et.after(tdir, {'name': '重算清单', 'type': '本机检查', 'test': '', 'outputs': []}, [], 'R', '')
+        check(any('test 为空等于什么都没执行' in p for p in probs), f'本机检查没写 test：执行后检查报问题（{probs}）')
+        _, probs, _ = et.after(tdir, {'name': '跑测试', 'type': '本机检查', 'test': 'tests/t.py', 'outputs': []}, [], 'R',
+                               json.dumps({'状态': '成功', '结果': 'ok'}, ensure_ascii=False))
+        check(probs == [], f'本机检查写了 test 且测试过了：没有问题（{probs}）')
         print('wf exp_task v3 passed')
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
