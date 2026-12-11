@@ -1,6 +1,6 @@
 {
   "model": "cli:claude/sonnet",
-  "effort": "high",
+  "effort": "medium",
   "cost": 4,
   "category": "实现",
   "description": "实验工程师（sonnet@high）。在实验目录 work/{project} 里按步骤清单做一步：写代码、本机冒烟、提交 Colab/Kaggle/AutoDL、取回结果、汇总、写 PREREG.json、按预登记公式判线；交每步结果。用于 exp_task_workflow.wf（格式 exp_step）。",

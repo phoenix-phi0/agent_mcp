@@ -1,8 +1,8 @@
 {
   "model": "cli:agy/gemini-4-neon",
-  "effort": "high",
+  "effort": "medium",
   "cost": 2,
-  "description": "审查员（Gemini 4 Neon，高思考强度，经 Antigravity CLI，走 Google 订阅）。对照需求审接口约定，只提问题不改约定；和 Claude、GPT 架构师都不是同一家模型，适合交叉审查（roles={\"ARCHITECT_GLM\": \"REVIEWER_GEMINI\"}）。",
+  "description": "审查员（Gemini 4 Neon，中思考强度，经 Antigravity CLI，走 Google 订阅）。对照需求审接口约定，只提问题不改约定；和 Claude、GPT 架构师都不是同一家模型，适合交叉审查（roles={\"ARCHITECT_GLM\": \"REVIEWER_GEMINI\"}）。",
   "tools": [],
   "packages": [],
   "skills": [

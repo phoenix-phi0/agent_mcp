@@ -6,7 +6,7 @@
   "skills": [
     "skills/implementation.md"
   ],
-  "effort": "high",
+  "effort": "medium",
   "agentic": {
     "cwd": "work/{project}",
     "allowed_tools": [

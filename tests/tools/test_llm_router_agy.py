@@ -338,14 +338,14 @@ def test_cards():
     e = DSLEngine(workdir=ROOT / "workflow_demo", verbs_root=ROOT / "verbs", verbose=False)
     e.vars["project"] = "agy_card_check"
     e.vars["test_cmd"] = ".venv/bin/python -m pytest -q"
-    want = {"ARCHITECT_GEMINI": "cli:agy/gemini-4-carbon@medium", "REVIEWER_GEMINI": "cli:agy/gemini-4-neon@high",
-            "ENGINEER_GEMINI": "cli:agy/gemini-4-neon@medium", "ENGINEER_GEMINI_SENIOR": "cli:agy/gemini-4-carbon@high",
+    want = {"ARCHITECT_GEMINI": "cli:agy/gemini-4-carbon@medium", "REVIEWER_GEMINI": "cli:agy/gemini-4-neon@medium",
+            "ENGINEER_GEMINI": "cli:agy/gemini-4-neon@medium", "ENGINEER_GEMINI_SENIOR": "cli:agy/gemini-4-carbon@medium",
             "ENGINEER_GEMINI_FAST": "cli:agy/gemini-4-hydrogen@medium", "ACCEPTOR_GEMINI": "cli:agy/gemini-4-neon@medium",
             "QA_GEMINI": "cli:agy/gemini-4-neon@medium"}
     got = {n: _agents.load_agent(e, n) for n in want}
     check({n: p["model"] for n, p in got.items()} == want, "7 张卡加载后的 model 是 cli:agy/<家族>@<effort>")
     from tools import llm_router as L
-    check({n: L.agy_slug(m.split("/", 1)[1]) for n, m in want.items()}["ENGINEER_GEMINI_SENIOR"] == "gemini-4-carbon-high",
+    check({n: L.agy_slug(m.split("/", 1)[1]) for n, m in want.items()}["ENGINEER_GEMINI_SENIOR"] == "gemini-4-carbon-medium",
           "卡的模型能换成 slug")
     check(got["ACCEPTOR_GEMINI"]["agentic"]["sandbox"] == "project-read-only" and got["QA_GEMINI"]["agentic"]["sandbox"] == "project-read-only"
           and got["ENGINEER_GEMINI"]["agentic"]["sandbox"] == "workspace-write", "只读 / 可写和对应的 GPT 卡一致")
