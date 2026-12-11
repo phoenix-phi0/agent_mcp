@@ -196,6 +196,20 @@ def run():
 
         check('跳转 loop 最大 1000' in (ROOT / 'workflow_demo' / 'exp_task_v3.wf').read_text(encoding='utf-8'),
               '循环不设业务轮数，只有引擎单条跳转 1000 次的硬上限')
+
+        # 配卡规则：默认往便宜派（总调度技能、二级调度技能两份、exp_next 两版格式说明）
+        wd = ROOT / 'workflow_demo'
+        skills = [wd / 'agents/EXP_DISPATCHER/skills/dispatch.md', wd / 'agents/EXP_PLANNER/skills/experiment_plan.md',
+                  wd / 'agents/EXP_PLANNER_GEMINI/skills/experiment_plan.md']
+        texts = [p.read_text(encoding='utf-8') for p in skills]
+        check(all('## 配卡（agent）：默认往便宜派' in t and 'EXP_ENGINEER_LITE（haiku，默认档）' in t
+                  and '拿不准就派低一档' in t and 'why 里写一句为什么选这一档' in t for t in texts),
+              '三份调度技能都写了「默认派 LITE、拿不准派低一档、why 写选档理由」')
+        check(texts[1] == texts[2], 'EXP_PLANNER 与 EXP_PLANNER_GEMINI 的技能逐字一致')
+        for fn in ('exp_next.json', 'exp_next_v4.json'):
+            desc = json.loads((wd / 'formats' / fn).read_text(encoding='utf-8'))['properties']['agent']['description']
+            check('默认往便宜派' in desc and 'EXP_ENGINEER_LITE（haiku，成本 1）= 默认档' in desc and '@high' not in desc,
+                  f'{fn} 的 agent 说明写明默认档是 LITE、不再写 @high')
         print('wf exp_task v3 passed')
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
