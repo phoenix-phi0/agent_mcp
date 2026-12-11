@@ -3,18 +3,47 @@
   "effort": "medium",
   "cost": 4,
   "category": "实现",
-  "description": "实验工程师（sonnet@high）。在实验目录 work/{project} 里按步骤清单做一步：写代码、本机冒烟、提交 Colab/Kaggle/AutoDL、取回结果、汇总、写 PREREG.json、按预登记公式判线；交每步结果。用于 exp_task_workflow.wf（格式 exp_step）。",
+  "description": "实验工程师（sonnet@high）。在实验目录 work/{project} 里按步骤清单做一步：写代码、本机冒烟、提交 Colab/Kaggle/AutoDL、取回结果、汇总、写 PREREG.json、按预登记公式判线；交每步结果。用于 exp_task_workflow.wf（格式 exp_step）。带 Haiku 只读探针（封存数据禁读）。",
   "packages": [],
   "skills": [
     "skills/experiment_step.md"
   ],
   "agentic": {
     "cwd": "work/{project}",
-    "allowed_tools": ["Read", "Write", "Edit", "Glob", "Grep", "Bash(ls:*)", "Bash(python:*)", "Bash(python3:*)",
-                      "Bash(sha256sum:*)", "Bash(wc:*)"],
+    "allowed_tools": [
+      "Read",
+      "Write",
+      "Edit",
+      "Glob",
+      "Grep",
+      "Bash(ls:*)",
+      "Bash(python:*)",
+      "Bash(python3:*)",
+      "Bash(sha256sum:*)",
+      "Bash(wc:*)"
+    ],
     "timeout": 3600,
     "max_turns": 120,
     "venv": false,
-    "mcp_tools": ["exprun"]
+    "mcp_tools": [
+      "exprun",
+      "probe"
+    ],
+    "probe_deny": [
+      "**/holdout2/bucket_*.jsonl",
+      "**/t240*",
+      "**/lora/data/eval/H800*.jsonl",
+      "**/*_answers.jsonl",
+      "**/hard_test.jsonl",
+      "**/backup_v20/hard_test.jsonl",
+      "**/rclone.conf",
+      "**/kaggle.json",
+      "**/.kaggle/**",
+      "**/inst_ssh.json",
+      "**/*_ssh.json",
+      "**/.env",
+      "**/*credential*",
+      "**/*secret*"
+    ]
   }
 }

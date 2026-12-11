@@ -218,6 +218,7 @@ run 纯问答固定cwd $PY tests/tools/test_wf_cache_cwd.py
 run 取回员卡     $PY tests/tools/test_exp_fetcher_card.py
 run 编排角色工具 $PY tests/tools/test_wf_gsb_tools.py
 run 实验卡exprun $PY tests/tools/test_exprun_card_tools.py
+run 实验探针   $PY tests/tools/test_exp_probe.py
 run 编排成本分配 $PY tests/tools/test_wf_cost.py
 run claude换端点 $PY tests/tools/test_claude_endpoint.py
 run 编排代码重构 $PY tests/tools/test_wf_refactor.py

@@ -234,9 +234,9 @@ def load_agent(engine, name, model_override=None, command=None):
     if agentic is not None:
         # agentic：claude -p 自带工具在 cwd 里干活。只认 cli:claude；不能和 DSL 的 tools 混用
         if not isinstance(agentic, dict) or set(agentic) - {"cwd", "allowed_tools", "timeout", "max_turns", "venv",
-                                                             "mcp_tools", "sandbox", "min_reads"}:
+                                                             "mcp_tools", "sandbox", "min_reads", "probe_deny"}:
             raise DSLError(f"agent「{name}」agentic 只能写 cwd、allowed_tools、timeout、max_turns、venv、mcp_tools、"
-                           f"sandbox、min_reads")
+                           f"sandbox、min_reads、probe_deny")
         is_agy = model.startswith("cli:agy")
         # agy 跟 codex 一样写 sandbox（workspace-write / project-read-only），权限由 llm_router 换成 agy 的 --settings
         is_codex = model.startswith("cli:codex") or is_agy
@@ -292,6 +292,16 @@ def load_agent(engine, name, model_override=None, command=None):
         if (not isinstance(mcp_tools, list) or any(not isinstance(x, str) for x in mcp_tools)
                 or set(mcp_tools) - set(GSB_AGENT_TOOLS)):
             raise DSLError(f"agent「{name}」agentic.mcp_tools 只能从 {list(GSB_AGENT_TOOLS)} 里选")
+        # probe_deny：探针禁读名单（glob，相对 cwd 或绝对路径都可），只在挂了 probe 时有效；
+        # 经 llm_router.gsb_mcp 的 GSB_PROBE_DENY 传给 gsb_tools_mcp 机器拦截。没挂 probe 还写
+        # 名单是配置错误，报错不静默失效。
+        probe_deny = agentic.get("probe_deny", [])
+        if (not isinstance(probe_deny, list)
+                or any(not isinstance(x, str) or not x.strip() for x in probe_deny)):
+            raise DSLError(f"agent「{name}」agentic.probe_deny 必须是非空字符串列表（glob 模式）")
+        probe_deny = [x.strip() for x in probe_deny]
+        if probe_deny and "probe" not in mcp_tools:
+            raise DSLError(f"agent「{name}」agentic.probe_deny 只在 mcp_tools 含 probe 时有效（先挂 probe）")
         allowed = [x.strip() for x in allowed]
         if venv:
             # 用项目虚拟环境时，测试命令常写成 .venv/bin/python -m pytest：卡上放行的 python / pip / pytest
@@ -306,6 +316,8 @@ def load_agent(engine, name, model_override=None, command=None):
             allowed += extra_venv
         agentic = {"cwd": cwd, "allowed_tools": allowed,
                    "timeout": timeout, "max_turns": turns, "venv": venv, "mcp_tools": list(mcp_tools)}
+        if probe_deny:
+            agentic["probe_deny"] = probe_deny
         if is_codex:
             agentic["sandbox"] = (data["agentic"].get("sandbox") or "workspace-write")
         if is_agy:

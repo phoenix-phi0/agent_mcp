@@ -1705,8 +1705,14 @@ def gsb_claude_bin():
     return None
 
 
-def gsb_mcp(tools):
-    """(mcpServers 里的一项, 要放行的工具名列表)。tools 为空返回 (None, [])。只管 GSB_AGENT_TOOLS 里的。"""
+def gsb_mcp(tools, probe_deny=None, cost_log=None):
+    """(mcpServers 里的一项, 要放行的工具名列表)。tools 为空返回 (None, [])。只管 GSB_AGENT_TOOLS 里的。
+
+    probe_deny：探针禁读名单（glob 列表），只在挂了 probe 且名单非空时经 GSB_PROBE_DENY
+    （JSON 列表）传给 gsb_tools_mcp；没传名单的卡（如 ENGINEER）配置和以前逐项一致。
+    cost_log：带了 probe_deny 且挂了 probe / review 时经 GSB_COST_LOG 传过去，探针 /
+    审查子进程的用量追加写到这个文件，_usage 再加总进这一步的用量。没带名单的卡
+    （如 ENGINEER）即使正常入口传入 cost_log，挂载配置也和改前逐项一致。"""
     tools = [t for t in dict.fromkeys(tools or []) if t in GSB_AGENT_TOOLS]
     if not tools:
         return None, []
@@ -1724,20 +1730,28 @@ def gsb_mcp(tools):
         env.update(GSB_CMD="1", GSB_CMD_CALLER="small_model", GSB_CMD_ONLY=",".join(EXPRUN_READ_CMDS))
     if "probe" in tools:
         env.update(GSB_PROBE="1", GSB_PROBE_BACKEND="claude")
+        if probe_deny:
+            if (not isinstance(probe_deny, (list, tuple))
+                    or any(not isinstance(x, str) or not x.strip() for x in probe_deny)):
+                raise ValueError(f"probe_deny 必须是非空字符串列表（glob 模式），收到：{probe_deny!r}")
+            env["GSB_PROBE_DENY"] = json.dumps([x.strip() for x in probe_deny], ensure_ascii=False)
     if "review" in tools:
         env.update(GSB_REVIEW="1", GSB_REVIEW_BACKEND="claude")
+    if cost_log and probe_deny and set(tools) & set(_GSB_WAIT):
+        env["GSB_COST_LOG"] = str(cost_log)
     server = {"command": sys.executable,
               "args": [str(Path(__file__).resolve().with_name("gsb_tools_mcp.py"))], "env": env}
     return server, [f"mcp__gsb__{n}" for n in names]
 
 
-def agent_mcp(tools, cost_log=None):
+def agent_mcp(tools, cost_log=None, probe_deny=None):
     """角色卡的 mcp_tools → ({服务名: 配置}, 要放行的工具名列表)。空的返回 ({}, [])。
 
-    cost_log：挂上的工具自己再调模型时把费用记到这里（一行一次），_usage 加总进这一步的用量。
-    现在挂的探针、审查没接这个，传了也不用；留着给以后要记账的工具。"""
+    cost_log：带 probe_deny 时探针 / 审查子进程把自己的用量记到这里（一行一个 JSON），
+    _usage 加总进这一步的用量并在 probes 里单列；没带名单时传了也不挂 GSB_COST_LOG，
+    配置与改前一致。probe_deny：探针禁读名单，见 gsb_mcp。"""
     servers, allowed = {}, []
-    server, names = gsb_mcp(tools)
+    server, names = gsb_mcp(tools, probe_deny=probe_deny, cost_log=cost_log)
     if server:
         servers["gsb"] = server
         allowed += names
@@ -1759,9 +1773,23 @@ def _usage(result_json, cost_log=None, seconds=None):
                "cache_read": u.get("cache_read_input_tokens"),
                "cache_creation": u.get("cache_creation_input_tokens")}
     if cost_log and Path(cost_log).is_file():
-        rows = [json.loads(x) for x in Path(cost_log).read_text(encoding="utf-8").splitlines() if x.strip()]
+        rows = []
+        for x in Path(cost_log).read_text(encoding="utf-8").splitlines():
+            if not x.strip():
+                continue
+            try:
+                r = json.loads(x)
+            except ValueError:
+                continue
+            if isinstance(r, dict):
+                rows.append(r)
         costs = [r.get("cost_usd") for r in rows if isinstance(r.get("cost_usd"), (int, float))]
         out.update(tool_calls=len(rows), tool_cost_usd=round(sum(costs), 6))
+        probes = [r for r in rows if r.get("kind") in ("probe", "review")]
+        if probes:
+            out["probes"] = probes
+            out["probe_cost_usd"] = round(
+                sum(r["cost_usd"] for r in probes if isinstance(r.get("cost_usd"), (int, float))), 6)
     if seconds is not None:
         out["seconds"] = round(seconds, 1)
     if out.get("cost_usd") is not None or out.get("tool_cost_usd"):
@@ -1815,7 +1843,7 @@ def claude_endpoint(name, env):
 
 
 def claude_agentic(prompt, system, model, cwd, allowed_tools, timeout=600,
-                   max_turns=40, venv=False, mcp_tools=None) -> str:
+                   max_turns=40, venv=False, mcp_tools=None, probe_deny=None) -> str:
     """带工具的 claude -p：在 cwd 里按 allowed_tools 干活（acceptEdits），返回最后的回复文本。
 
     只给 workflow 的 agentic 角色用（verbs/workflow/_agents.py）。不经 RouterClient，
@@ -1841,7 +1869,7 @@ def claude_agentic(prompt, system, model, cwd, allowed_tools, timeout=600,
         cmd += ["--effort", effort]
     LAST_USAGE["value"] = None
     cost_log = Path(tempfile.mkdtemp(prefix="wf_cost_")) / "algo.jsonl"
-    servers, extra = agent_mcp(mcp_tools, cost_log)
+    servers, extra = agent_mcp(mcp_tools, cost_log, probe_deny=probe_deny)
     if servers:
         cmd += ["--mcp-config", json.dumps({"mcpServers": servers}, ensure_ascii=False)]
     cmd += ["--allowed-tools", *allowed_tools, *extra]
@@ -2008,7 +2036,9 @@ def submit_call(prompt, system, model, schema, agentic=None, max_tries=3, timeou
     try:
         if backend.name == "claude":
             name, effort = config.split_effort(r.model or "")
-            servers, extra = agent_mcp((agentic or {}).get("mcp_tools"), cost_log)
+            _deny = (agentic or {}).get("probe_deny")
+            servers, extra = agent_mcp((agentic or {}).get("mcp_tools"),
+                                       cost_log, probe_deny=_deny)
             # 提示词从标准输入给：长参考文本（如 133KB 的重构分析）当命令行参数会超过单个参数 128KB 的上限（E2BIG）
             cmd = [ClaudeCLIClient.binary(), "-p", "--output-format", "json",
                    *ch.claude_args(servers or None)]

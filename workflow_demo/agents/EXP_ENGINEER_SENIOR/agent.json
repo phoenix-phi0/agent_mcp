@@ -3,7 +3,7 @@
   "effort": "medium",
   "cost": 15,
   "category": "实现",
-  "description": "实验工程师高档（opus@high）。和 EXP_ENGINEER 同样的权限和技能，做难的子任务：跨多个脚本的改动、评测/训练代码的正确性、泄漏与口径的细节、调查疑难失败。用于 exp_task_v3.wf，由调度按难度指派（格式 exp_step）。",
+  "description": "实验工程师高档（opus@high）。和 EXP_ENGINEER 同样的权限和技能，做难的子任务：跨多个脚本的改动、评测/训练代码的正确性、泄漏与口径的细节、调查疑难失败。用于 exp_task_v3.wf，由调度按难度指派（格式 exp_step）。带 Haiku 只读探针（封存数据禁读）。",
   "packages": [],
   "skills": [
     "skills/experiment_step.md"
@@ -26,7 +26,24 @@
     "max_turns": 120,
     "venv": false,
     "mcp_tools": [
-      "exprun"
+      "exprun",
+      "probe"
+    ],
+    "probe_deny": [
+      "**/holdout2/bucket_*.jsonl",
+      "**/t240*",
+      "**/lora/data/eval/H800*.jsonl",
+      "**/*_answers.jsonl",
+      "**/hard_test.jsonl",
+      "**/backup_v20/hard_test.jsonl",
+      "**/rclone.conf",
+      "**/kaggle.json",
+      "**/.kaggle/**",
+      "**/inst_ssh.json",
+      "**/*_ssh.json",
+      "**/.env",
+      "**/*credential*",
+      "**/*secret*"
     ]
   }
 }

@@ -15,6 +15,13 @@ goose 1.55 每轮只执行一个工具，所以这里的工具都一次做完多
   只挂 builtins + gsb_read_files，关 connectors）或 codex（codex exec
   gpt-6-luna，-s read-only）。后台跑、可并行；单次最多阻塞
   GSB_MAX_BLOCK 秒，没跑完返回 still_running + probe_id，再调 probe_wait。
+  GSB_PROBE_DENY（JSON glob 列表，角色卡 agentic.probe_deny 经 llm_router 传来）：
+  探针禁读名单，机器拦截——claude 子进程的 settings 里写 Read/Grep/Glob/Edit/Write
+  拒绝规则 + Bash 读文件命令/解释器整条拒绝，再加一个 PreToolUse hook 拦 Bash 里的
+  字面路径、glob 展开和重定向；嵌套的 read_files / search 也按名单拒读；名单同时写进
+  探针提示词前言。没设 GSB_PROBE_DENY 时行为不变（审查 review 不受名单影响）。
+  GSB_COST_LOG：probe / review 子进程结束时把自己的用量（claude JSON 的
+  total_cost_usd / usage）追加写一行 JSON 到这个文件，llm_router._usage 加总进这一步。
 - GSB_TOOLS_ONLY：逗号分隔工具名（如 read_files），只暴露这些工具。给 Claude /
   Codex 探针挂「仅多文件读取」MCP 时用，避免带上 multi_edit / Notion 等。
 - review / review_wait（GSB_REVIEW=1 时才有）：派一个审查员按任务书独立审查改动
@@ -58,10 +65,12 @@ goose 对 stdio 扩展的单次工具调用有超时（--with-extension 固定 3
 """
 
 import difflib
+import fnmatch
 import glob as _glob
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -126,6 +135,23 @@ _VERIFY_BACKEND_RAW = (os.environ.get("GSB_VERIFY_BACKEND") or "claude").strip()
 VERIFY_BACKEND = _VERIFY_BACKEND_RAW if _VERIFY_BACKEND_RAW in ("codex", "claude") else "claude"
 VERIFY_MODEL = os.environ.get("GSB_VERIFY_MODEL") or (
     "claude-haiku-5-5" if VERIFY_BACKEND == "claude" else "gpt-6-luna")
+def _parse_probe_deny(raw):
+    """GSB_PROBE_DENY（JSON 字符串列表）→ 名单。没设 / 空 / 解析不了返回 []（不拦，
+    和没传名单的卡行为一致）；llm_router 传之前已校验过类型，这里只做防御。"""
+    if not raw:
+        return []
+    try:
+        v = json.loads(raw)
+    except ValueError:
+        return []
+    if not isinstance(v, list):
+        return []
+    return [x.strip() for x in v if isinstance(x, str) and x.strip()]
+
+
+PROBE_DENY = _parse_probe_deny(os.environ.get("GSB_PROBE_DENY"))
+COST_LOG = os.environ.get("GSB_COST_LOG") or None
+_COST_LOCK = threading.Lock()
 PROBE_EFFORTS = ("low", "medium", "high")
 PROBE_MAX_TIMEOUT = 1800
 PROBE_MAX_REPLY = 30000
@@ -310,6 +336,200 @@ def _deny_read(path):
     return False
 
 
+def _probe_deny_match(path, patterns=None, cwd=None):
+    """path 是否命中探针禁读名单（glob，相对 cwd 或绝对路径都可，大小写不敏感）。
+
+    拿绝对路径、原样路径、相对 cwd 的路径、basename 分别去配；模式以 **/ 开头时
+    再配去掉 **/ 的写法，这样相对路径和裸文件名也拦得住。fnmatch 的 * 跨 /，
+    所以 **/t240* 连 t240 目录下的文件一起拦。"""
+    patterns = PROBE_DENY if patterns is None else patterns
+    if not patterns:
+        return False
+    raw = str(path).replace("\\", "/")
+    base = cwd or os.getcwd()
+    abs_p = raw if raw.startswith("/") else os.path.join(base, raw)
+    abs_p = os.path.normpath(abs_p).replace("\\", "/")
+    cands = {abs_p, raw, os.path.basename(abs_p)}
+    try:
+        cands.add(os.path.relpath(abs_p, base).replace("\\", "/"))
+    except ValueError:
+        pass
+    for pat in patterns:
+        p = str(pat).replace("\\", "/").strip()
+        if not p:
+            continue
+        variants = [p, p[3:]] if p.startswith("**/") else [p]
+        for cand in cands:
+            for v in variants:
+                if fnmatch.fnmatchcase(cand.lower(), v.lower()):
+                    return True
+                if fnmatch.fnmatchcase(("/" + cand.lstrip("/")).lower(), v.lower()):
+                    return True
+    return False
+
+
+def _read_deny_reason(path, cwd=None):
+    """read_files / search 的拒读原因：凭证黑名单优先，其次探针禁读名单；放行返回 None。"""
+    if _deny_read(path):
+        return "疑似凭证文件"
+    if _probe_deny_match(path, cwd=cwd):
+        return "探针禁读名单"
+    return None
+
+
+# Bash 里能读文件 / 能当解释器读任意文件的命令。禁读名单在时整条拒绝（不只拒带名单
+# 路径的写法）：实测 pattern 规则拦不住 cat sub/*.jsonl（glob）、rg -r（递归）、
+# python3 -c（拼路径）这类绕法；探针读文件有 Read / Grep / Glob / read_files，不靠 Bash。
+_BASH_READER_CMDS = ("cat", "head", "tail", "less", "more", "grep", "rg", "sed", "awk",
+                     "jq", "yq", "strings", "sort", "cut", "tac", "nl", "diff", "base64",
+                     "dd", "xxd", "od", "python", "python3", "perl", "ruby", "node", "php",
+                     "lua", "xargs", "find", "cp", "mv", "ln", "tar", "unzip", "source")
+
+
+def _probe_deny_rules(patterns):
+    """探针 claude 子进程 settings 的 permissions.deny：文件工具按模式拒，
+    Bash 读文件命令 / 解释器整条拒，git 看内容（show/diff/log）也拒。"""
+    rules = []
+    for pat in patterns:
+        for tool in ("Read", "Grep", "Glob", "Edit", "Write"):
+            rules.append(f"{tool}({pat})")
+    rules += [f"Bash({cmd} *)" for cmd in _BASH_READER_CMDS]
+    rules += ["Bash(git show *)", "Bash(git diff *)", "Bash(git log *)"]
+    return rules
+
+
+def _bash_deny_reason(command, patterns=None, cwd=None):
+    """Bash 命令是否该被探针禁读 hook 拦下：返回原因字符串，放行返回 None。
+
+    permissions.deny 只认命令前缀，拦不住 echo $(<禁读文件)、while read < 禁读文件、
+    wc sub/*.jsonl 这类重定向 / glob 写法，所以 hook 再查一遍：命令里出现读文件
+    命令 / 解释器（xargs cat、find -exec、/bin/cat 都算）、字面路径命中名单、
+    glob 展开后命中名单，都拦。去引号 / 去反斜杠后再查一遍，挡 x_ans''wers 拼写。"""
+    patterns = PROBE_DENY if patterns is None else patterns
+    if not patterns:
+        return None
+    cmd = str(command or "")
+    base = cwd or os.getcwd()
+    for text in {cmd, cmd.replace("'", "").replace('"', "").replace("\\", "")}:
+        for tok in re.findall(r"[^\s;|&<>(){}$`]+", text):
+            word = os.path.basename(tok.strip(",:=+"))
+            if word in _BASH_READER_CMDS:
+                return f"探针禁读：Bash 里不许用 {word} 读文件（用 Read / Grep / read_files）"
+            for part in tok.strip(",").split("="):
+                part = part.strip("\"'")
+                if not part or part.startswith("-"):
+                    continue
+                # 花括号展开 {a,b}：逐个展开查
+                variants = [part]
+                m = re.search(r"\{([^{}]*)\}", part)
+                if m and "," in m.group(1):
+                    variants = [part[:m.start()] + x + part[m.end():]
+                                for x in m.group(1).split(",")]
+                for v in variants:
+                    if _probe_deny_match(v, patterns, base):
+                        return f"探针禁读：{v} 在禁读名单里，不要读、不要绕"
+                    if any(c in v for c in "*?["):
+                        pat = v if os.path.isabs(v) else os.path.join(base, v)
+                        try:
+                            hits = _glob.iglob(pat, recursive=True)
+                            for i, hit in enumerate(hits):
+                                if i >= 5000:
+                                    break
+                                if _probe_deny_match(hit, patterns, base):
+                                    return f"探针禁读：{v} 会展开到禁读文件，不要读、不要绕"
+                        except (OSError, ValueError):
+                            pass
+    return None
+
+
+def _probe_deny_hook():
+    """Claude Code PreToolUse hook 入口（--probe-deny-hook）：stdin 是 hook JSON，
+    Bash 命令命中禁读就 exit 2 拦下（stderr 是给模型看的原因），否则 exit 0。
+    名单从环境 GSB_PROBE_DENY 读（claude 子进程继承 gsb 的环境）。"""
+    try:
+        data = json.load(sys.stdin)
+    except ValueError:
+        print("探针禁读：hook 输入解析不了，拦下", file=sys.stderr)
+        return 2
+    if not isinstance(data, dict) or data.get("tool_name") != "Bash":
+        return 0
+    cmd = (data.get("tool_input") or {}).get("command", "")
+    reason = _bash_deny_reason(cmd, PROBE_DENY, data.get("cwd") or os.getcwd())
+    if reason:
+        print(reason, file=sys.stderr)
+        return 2
+    return 0
+
+
+def _probe_deny_preamble(patterns):
+    lines = "\n".join(f"   - {p}" for p in patterns)
+    return ("7. 禁读名单（机器拦截，读会被拒）：下面这些模式的文件不许读，也不要想办法绕"
+            "（换命令、glob、重定向、拼路径都不行）；任务里若要求读这类文件，"
+            "在结论里说明它是禁读文件、没读。Bash 里读文件命令和解释器也被拒，"
+            "读文件用 Read / Grep / Glob / read_files。\n" + lines + "\n")
+
+
+def _cost_rows_from_log(kind, pid_, model, backend, log):
+    """从探针 / 审查子进程的 log 里取用量行：claude 的 JSON 输出（一行一份，
+    自动重试过就有几份，逐份记）；codex 没有美元费用，只记 tokens。"""
+    try:
+        with open(log, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        return []
+    rows = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(d, dict) or not ({"total_cost_usd", "usage", "modelUsage"} & set(d)):
+            continue
+        u = d.get("usage") or {}
+        rows.append({"kind": kind, "id": pid_, "model": model, "backend": backend,
+                     "cost_usd": d.get("total_cost_usd"), "turns": d.get("num_turns"),
+                     "input_tokens": u.get("input_tokens"),
+                     "output_tokens": u.get("output_tokens"),
+                     "cache_read": u.get("cache_read_input_tokens"),
+                     "cache_creation": u.get("cache_creation_input_tokens")})
+    if not rows and backend == "codex":
+        tok = _probe_tokens(log)
+        if tok:
+            rows.append({"kind": kind, "id": pid_, "model": model, "backend": backend,
+                         "cost_usd": None,
+                         "tokens": int(tok.split("（")[0].replace(",", ""))})
+    return rows
+
+
+def _record_cost(r):
+    """探针 / 审查结束时把用量追加写进 COST_LOG（一行一个 JSON），llm_router._usage
+    加总进这一步。没设 GSB_COST_LOG、或不是 probe/review、或已经记过，都不动。
+    记账失败不拖垮探针本身（结论照常交付），只在 log 里留一行。"""
+    if not COST_LOG or r.get("kind") not in ("probe", "review") or r.get("cost_recorded"):
+        return
+    r["cost_recorded"] = True
+    rows = _cost_rows_from_log(r["kind"], r.get("id"), r.get("model"),
+                               r.get("backend"), r["log"])
+    if not rows:
+        return
+    try:
+        with _COST_LOCK:
+            parent = os.path.dirname(os.path.abspath(COST_LOG))
+            os.makedirs(parent, exist_ok=True)
+            with open(COST_LOG, "a", encoding="utf-8") as f:
+                for row in rows:
+                    f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    except OSError as e:
+        try:
+            with open(r["log"], "ab") as lf:
+                lf.write(f"[gsb_tools] 用量记账写 {COST_LOG} 失败：{e}\n".encode())
+        except OSError:
+            pass
+
+
 def _read_one(path, start, end, cap):
     """返回 (标题, 正文, 是否截断)。出错抛 OSError/ValueError。"""
     if not os.path.exists(path):
@@ -372,16 +592,17 @@ def read_files(files, max_chars_per_file=DEF_PER_FILE, max_total_chars=DEF_TOTAL
         p = _resolve(sp["path"], cwd)
         if any(c in sp["path"] for c in "*?["):
             hits = sorted(h for h in _glob.glob(p, recursive=True) if os.path.isfile(h))
-            deny = [h for h in hits if _deny_read(h)]
-            hits = [h for h in hits if not _deny_read(h)]
+            deny = [(h, _read_deny_reason(h, cwd)) for h in hits]
+            deny = [(h, why) for h, why in deny if why]
+            hits = [h for h in hits if not _read_deny_reason(h, cwd)]
             if not hits and not deny:
                 specs.append(dict(sp, path=p, err="glob 没匹配到文件"))
             for h in hits:
                 specs.append(dict(sp, path=h))
-            for h in deny:
-                specs.append(dict(sp, path=h, deny=True))
+            for h, why in deny:
+                specs.append(dict(sp, path=h, deny=why))
         else:
-            specs.append(dict(sp, path=p, deny=_deny_read(p)))
+            specs.append(dict(sp, path=p, deny=_read_deny_reason(p, cwd)))
     parts, used, n_ok, n_err, n_deny, skipped = [], 0, 0, 0, 0, []
     if len(specs) > MAX_FILES:
         skipped = [s["path"] for s in specs[MAX_FILES:]]
@@ -391,8 +612,9 @@ def read_files(files, max_chars_per_file=DEF_PER_FILE, max_total_chars=DEF_TOTAL
         if left < 200:
             skipped.append(sp["path"])
             continue
-        if sp.pop("deny", False):
-            parts.append(f"===== {sp['path']}：拒绝读取（疑似凭证文件） =====\n")
+        why = sp.pop("deny", None)
+        if why:
+            parts.append(f"===== {sp['path']}：拒绝读取（{why}） =====\n")
             n_deny += 1
             continue
         if sp.get("err"):
@@ -409,7 +631,7 @@ def read_files(files, max_chars_per_file=DEF_PER_FILE, max_total_chars=DEF_TOTAL
             n_err += 1
     summary = f"读了 {n_ok} 个，出错 {n_err} 个，共 {used} 字"
     if n_deny:
-        summary += f"，拒绝读取 {n_deny} 个（疑似凭证文件）"
+        summary += f"，拒绝读取 {n_deny} 个"
     if skipped:
         summary += f"；超出总上限 {total_cap} 字或 {MAX_FILES} 个文件，没读：" + ", ".join(skipped[:20])
         if len(skipped) > 20:
@@ -842,6 +1064,7 @@ def _probe_watchdog(pid):
         if r["stop"]:
             break
         r["p"] = r["launch"]()
+    _record_cost(r)
     r["t1"] = time.time()
 
 
@@ -1004,6 +1227,9 @@ def _codex_start(kind, prompt, eff, to, m, wd, exe, sandbox="read-only", extra_c
             "-c", f'mcp_servers.gsb_read_files.args=[{script!r}]',
             "-c", f'mcp_servers.gsb_read_files.env.GSB_TOOLS_ONLY="{_probe_tools_only()}"',
         ]
+        if kind == "probe" and PROBE_DENY:
+            cmd += ["-c", "mcp_servers.gsb_read_files.env.GSB_PROBE_DENY="
+                    + repr(json.dumps(PROBE_DENY, ensure_ascii=False))]
     cmd.append("-")
     env = {k: v for k, v in os.environ.items() if not _leaky_env(k, v)}
     open(log, "wb").close()
@@ -1018,7 +1244,7 @@ def _codex_start(kind, prompt, eff, to, m, wd, exe, sandbox="read-only", extra_c
         _PROBES[pid_] = {"p": p, "t0": t0, "t1": None, "deadline": t0 + to, "log": log,
                          "out": out, "killed": False, "model": m, "effort": eff,
                          "delivered": False, "timeout": to, "retries": 0,
-                         "stop": False, "launch": launch, "kind": kind,
+                         "stop": False, "launch": launch, "kind": kind, "id": pid_,
                          "backend": "codex"}
     threading.Thread(target=_probe_watchdog, args=(pid_,), daemon=True).start()
     return pid_
@@ -1041,7 +1267,13 @@ def _claude_start(kind, prompt, eff, to, m, wd, exe, sandbox=False, extra_dirs=(
         with open(PROBE_CLAUDE_MCP, encoding="utf-8") as f:
             cfg = json.load(f)
         srv = cfg["mcpServers"]["gsb_read_files"]
+        # 嵌套的 read_files 服务就用当前这份 gsb_tools_mcp.py：配置里写的是主仓库的
+        # 绝对路径，从工作树 / 别的副本启动时那份可能是旧的，禁读名单就落不到它身上
+        srv["command"] = py
+        srv["args"] = [str(Path(__file__).resolve())]
         srv.setdefault("env", {})["GSB_TOOLS_ONLY"] = _probe_tools_only()
+        if kind == "probe" and PROBE_DENY:
+            srv["env"]["GSB_PROBE_DENY"] = json.dumps(PROBE_DENY, ensure_ascii=False)
         mcp_cfg = base + ".mcp.json"
         with open(mcp_cfg, "w", encoding="utf-8") as f:
             json.dump(cfg, f, ensure_ascii=False)
@@ -1052,10 +1284,30 @@ def _claude_start(kind, prompt, eff, to, m, wd, exe, sandbox=False, extra_dirs=(
         with open(empty, "w", encoding="utf-8") as f:
             json.dump({"mcpServers": {}}, f)
         mcp_cfg = empty
+    settings = PROBE_CLAUDE_SETTINGS
+    if kind == "probe" and PROBE_DENY and not sandbox:
+        # 禁读名单：按探针生成一份 settings（在原 settings 基础上加拒绝规则和
+        # PreToolUse hook），不改 tools/probe_claude_settings.json 原文件。
+        try:
+            with open(PROBE_CLAUDE_SETTINGS, encoding="utf-8") as f:
+                scfg = json.load(f)
+            if not isinstance(scfg, dict):
+                scfg = {}
+        except (OSError, ValueError):
+            scfg = {}
+        scfg.setdefault("disableClaudeAiConnectors", True)
+        scfg.setdefault("permissions", {})["deny"] = _probe_deny_rules(PROBE_DENY)
+        hook_cmd = (f"{shlex.quote(py)} {shlex.quote(str(Path(__file__).resolve()))} "
+                    "--probe-deny-hook")
+        scfg["hooks"] = {"PreToolUse": [{"matcher": "Bash",
+                                         "hooks": [{"type": "command", "command": hook_cmd}]}]}
+        settings = base + ".settings.json"
+        with open(settings, "w", encoding="utf-8") as f:
+            json.dump(scfg, f, ensure_ascii=False)
     cmd = [py, str(PROBE_CLAUDE_RUN),
            "--model", m, "--effort", eff, "--cwd", wd,
            "--prompt-file", prompt_f, "--out", out, "--log", log,
-           "--mcp-config", mcp_cfg, "--settings", PROBE_CLAUDE_SETTINGS,
+           "--mcp-config", mcp_cfg, "--settings", settings,
            "--claude-bin", exe]
     if sandbox:
         cmd += ["--permission-mode", "acceptEdits", "--tools", "Read,Glob,Grep,Bash,Write,Edit",
@@ -1066,6 +1318,8 @@ def _claude_start(kind, prompt, eff, to, m, wd, exe, sandbox=False, extra_dirs=(
         cmd = _bwrap_prefix(wd) + cmd
     env = {k: v for k, v in os.environ.items() if not _leaky_env(k, v)}
     env["ENABLE_CLAUDEAI_MCP_SERVERS"] = "0"
+    if kind == "probe" and PROBE_DENY:
+        env["GSB_PROBE_DENY"] = json.dumps(PROBE_DENY, ensure_ascii=False)  # hook 靠它读名单
     if sandbox:
         # claude 自己要在临时目录里建工作目录（否则 Bash 工具起不来），让它落在验证员自己可写的 wd 里，
         # 不要把整个 /tmp/claude-<uid>（其它会话的工作文件也在那里）放开。
@@ -1082,7 +1336,7 @@ def _claude_start(kind, prompt, eff, to, m, wd, exe, sandbox=False, extra_dirs=(
         _PROBES[pid_] = {"p": p, "t0": t0, "t1": None, "deadline": t0 + to, "log": log,
                          "out": out, "killed": False, "model": m, "effort": eff,
                          "delivered": False, "timeout": to, "retries": 0,
-                         "stop": False, "launch": launch, "kind": kind,
+                         "stop": False, "launch": launch, "kind": kind, "id": pid_,
                          "backend": "claude"}
     threading.Thread(target=_probe_watchdog, args=(pid_,), daemon=True).start()
     return pid_
@@ -1093,7 +1347,10 @@ def probe(instructions, cwd=None, effort="medium", timeout_secs=900, wait=True, 
     if not isinstance(instructions, str) or not instructions.strip():
         raise ValueError("instructions 要是非空字符串：写清楚探针要做什么、交回什么格式")
     backend, eff, to, m, wd, exe = _probe_opts(effort, timeout_secs, model, cwd)
-    prompt = PROBE_PREAMBLE + instructions.strip() + "\n"
+    prompt = PROBE_PREAMBLE
+    if PROBE_DENY:
+        prompt = prompt.replace("\n任务：\n", "\n" + _probe_deny_preamble(PROBE_DENY) + "\n任务：\n")
+    prompt += instructions.strip() + "\n"
     if backend == "claude":
         pid_ = _claude_start("probe", prompt, eff, to, m, wd, exe)
         label = f"Claude {m}"
@@ -2476,7 +2733,8 @@ def _call(name, args, cancel):
     if name == "search":
         return code_search.search(args.get("query"), _resolve(args["cwd"]) if args.get("cwd") else None,
                                   args.get("scope") or "all", args.get("k") or 8,
-                                  args.get("path_glob"), deny=_deny_read)
+                                  args.get("path_glob"),
+                                  deny=lambda p: _read_deny_reason(p) is not None)
     if name == "multi_edit":
         a = args.get("atomic")
         return multi_edit(args.get("edits"), True if a is None else bool(a), args.get("cwd"))
@@ -2611,4 +2869,6 @@ def main():
 
 
 if __name__ == "__main__":
+    if "--probe-deny-hook" in sys.argv[1:]:
+        sys.exit(_probe_deny_hook())
     main()

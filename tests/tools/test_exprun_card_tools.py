@@ -296,7 +296,10 @@ class Cards(unittest.TestCase):
                 prof = ag.load_agent(eng, name)
                 self.assertIn("exprun", prof["agentic"]["mcp_tools"], name)
                 servers, allowed = llm_router.agent_mcp(prof["agentic"]["mcp_tools"])
-                self.assertEqual(allowed, ["mcp__gsb__cmd_list", "mcp__gsb__cmd_run"], name)
+                want = ["mcp__gsb__cmd_list", "mcp__gsb__cmd_run"]
+                if name in ("EXP_ENGINEER", "EXP_ENGINEER_SENIOR"):
+                    want += ["mcp__gsb__probe", "mcp__gsb__probe_wait"]
+                self.assertEqual(allowed, want, name)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
