@@ -95,6 +95,7 @@ import json
 import logging
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -1872,6 +1873,45 @@ def claude_agentic(prompt, system, model, cwd, allowed_tools, timeout=600,
     return strip_json(r.get("result") or "")
 
 
+def _fixed_empty_cwd():
+    """纯问答 claude 子进程的固定 cwd：仓库外、用户私有的空目录（$XDG_CACHE_HOME 或 ~/.cache 下）。
+
+    cwd 进了系统提示词的环境段；原来用随机的 SubmitChannel 目录，每次调用都不同，前缀缓存全失效。
+    原子创建（mkdir 0700，已存在照用）、复用前核验：不是符号链接、是目录、属主是自己、没有组 / 其他人权限、
+    不在任何 git 仓库里。不清理。失败抛 BackendError（带路径和原因），不回退到随机目录。"""
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+    app = Path(base) / "agent_mcp"
+    path = app / "wf_cwd"
+    try:
+        if not os.path.isabs(base):
+            raise OSError(f"缓存根目录不是绝对路径：{base}")
+        Path(base).mkdir(parents=True, exist_ok=True)
+        for d in (app, path):
+            try:
+                os.mkdir(d, 0o700)
+            except FileExistsError:
+                pass
+            st = os.lstat(d)
+            if stat.S_ISLNK(st.st_mode):
+                raise OSError(f"{d} 是符号链接")
+            if not stat.S_ISDIR(st.st_mode):
+                raise OSError(f"{d} 不是目录")
+            if st.st_uid != os.geteuid():
+                raise OSError(f"{d} 属主 uid={st.st_uid} 不是当前用户")
+            if st.st_mode & 0o077:
+                raise OSError(f"{d} 权限 {oct(st.st_mode & 0o777)} 放开了组或其他人，应为 0700")
+        real = Path(os.path.realpath(path))  # 按真实路径查：缓存根可能是指向仓库子目录的链接
+        for anc in (real, *real.parents):
+            if os.path.lexists(anc / ".git"):
+                raise OSError(f"在 git 仓库里（{anc}，真实路径 {real}）")
+        left = os.listdir(path)
+        if left:
+            raise OSError(f"{path} 不是空目录（里面有 {len(left)} 项）")
+    except OSError as e:
+        raise BackendError(f"固定 cwd {path} 不可用：{e}") from None
+    return path
+
+
 def _agentic_env(cwd, venv):
     """claude 子进程的环境：订阅登录（去掉 API key）；venv=True 时指向 cwd/.venv（没有就建）。"""
     from .cbatch import _child_env
@@ -1997,7 +2037,8 @@ def submit_call(prompt, system, model, schema, agentic=None, max_tries=3, timeou
                         "--append-system-prompt", system or DEFAULT_SYSTEM,
                         "--allowed-tools", *agentic["allowed_tools"], *extra, wf_submit.CLAUDE_TOOL]
             else:
-                cwd = ch.dir
+                # 进程 cwd 用固定空目录（前缀缓存稳定）；SubmitChannel 的文件和 WF_* 仍用 ch.dir 的绝对路径
+                cwd = _fixed_empty_cwd()
                 timeout = timeout or _setting("DSL_CLAUDE_TIMEOUT", "claude_timeout", DEFAULT_TIMEOUT)
                 env = _agentic_env(cwd, False)
                 # 纯问答：内置工具全关，只剩 submit；轮数留给交错重交

@@ -214,6 +214,7 @@ run 编排控制   $PY tests/tools/test_workflow_ctl.py
 run 外部结果对步 $PY tests/tools/test_wf_stale_submit.py
 run 编排提交   $PY tests/tools/test_wf_submit.py
 run 提交中文键   $PY tests/tools/test_wf_submit_ascii.py
+run 纯问答固定cwd $PY tests/tools/test_wf_cache_cwd.py
 run 取回员卡     $PY tests/tools/test_exp_fetcher_card.py
 run 编排角色工具 $PY tests/tools/test_wf_gsb_tools.py
 run 实验卡exprun $PY tests/tools/test_exprun_card_tools.py
