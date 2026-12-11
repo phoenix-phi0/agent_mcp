@@ -404,6 +404,74 @@ def test_v4_exprun_command_params_match_fragment():
     assert found >= 12
 
 
+# v5（exp_task_v5.wf）只改上下文，exprun 指令节点和 v4 的结构约束要原样保留：复用上面 v4 的检查，换成 v5 的图。
+V5_WF = V4_WF.with_name("exp_task_v5.wf")
+
+
+@pytest.fixture(scope="module")
+def v5_cfg() -> dict:
+    assert V5_WF.is_file(), f"缺少流程文件：{V5_WF}"
+    return load_wf(V5_WF)
+
+
+def test_load_wf_parses_exp_task_v5(v5_cfg):
+    test_load_wf_parses_exp_task_v4(v5_cfg)
+
+
+def test_v5_main_path_command_order(v5_cfg):
+    test_v4_main_path_command_order(v5_cfg)
+
+
+def test_v5_submit_and_retry_require_confirm(v5_cfg):
+    test_v4_submit_and_retry_require_confirm(v5_cfg)
+
+
+def test_v5_confirm_requires_human_exp_spend_v4(v5_cfg):
+    test_v4_confirm_requires_human_exp_spend_v4(v5_cfg)
+
+
+def test_v5_submit_to_terminal_requires_stop(v5_cfg):
+    test_v4_submit_to_terminal_requires_stop(v5_cfg)
+
+
+def test_v5_submit_to_fetch_simple_paths_are_commands_only(v5_cfg):
+    test_v4_submit_to_fetch_simple_paths_are_commands_only(v5_cfg)
+
+
+def test_v5_exprun_commands_in_workflow_allow_and_v4_formats_only(v5_cfg):
+    test_v4_exprun_commands_in_workflow_allow_and_v4_formats_only(v5_cfg)
+
+
+def test_v5_exprun_command_lines_same_as_v4():
+    """v5 的 exprun 指令行（命令名和参数）和 v4 逐行一致：参数与 fragment 的核对由 v4 的用例负责。"""
+    cmd_re = re.compile(r"^\s*指令\s+exprun_[a-z0-9_]+.*$")
+
+    def lines(path):
+        return [ln.strip() for ln in path.read_text(encoding="utf-8").splitlines() if cmd_re.match(ln)]
+
+    assert len(lines(V5_WF)) >= 12
+    assert lines(V5_WF) == lines(V4_WF)
+
+
+def test_v5_done_snapshots_are_slim():
+    """v5 的 done / subdone 只存标量和投影：不存整份 step、bad、可变列表 sub；验收、执行不拿 done。"""
+    text = V5_WF.read_text(encoding="utf-8")
+    stores = [ln.strip() for ln in text.splitlines() if re.match(r"^\s*存储 (done|subdone) ", ln)]
+    assert len(stores) >= 9
+    for ln in stores:
+        pairs = ln.split()[2:]
+        assert all("=" in p for p in pairs), ln
+        keys = {p.partition("=")[0] for p in pairs}
+        refs = {p.partition("=")[2] for p in pairs}
+        assert not keys & {"step", "bad", "parent"}, ln
+        assert not refs & {"sub", "cur.0", "nx", "acc", "r", "bad", "pacc", "sub.0"}, ln
+    texts = re.findall(r"^(\s*)(执行|验收|升档验收)\n((?:\1    .*\n)+)", text, re.MULTILINE)
+    assert len(texts) == 3
+    for _, name, body in texts:
+        ctx = re.search(r"^\s*文本 (.*)$", body, re.MULTILINE).group(1).split()
+        assert "done" not in ctx and not any(t.startswith("next=") for t in ctx), (name, ctx)
+
+
 def test_readme_section5_table_covers_one_to_ten():
     text = README_PATH.read_text(encoding="utf-8")
     m = re.search(

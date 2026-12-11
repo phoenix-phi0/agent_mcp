@@ -256,6 +256,10 @@ run 实验任务流程 $PY tests/tools/test_wf_exp_task.py
 run 实验任务流程v2 $PY tests/tools/test_wf_exp_task_v2.py
 run 实验任务流程v3 $PY tests/tools/test_wf_exp_task_v3.py
 run 实验任务流程v4 $PY tests/tools/test_wf_exp_task_v4.py
+run 实验任务流程v5 $PY tests/tools/test_wf_exp_task_v5.py
+# v5 上下文体积：回放 1 / 41 / 112 件子任务（约 500 次节点），引擎每条事件都整份重写运行记录（随步数平方增长），
+# 本机约 7 分钟，时限单独放宽
+LIMIT=600 run 实验流程v5上下文 $PY tests/tools/test_wf_exp_ctx.py
 run 查看器运行配置 $PY tests/tools/test_trace_config.py
 run 查看器启动运行 $PY tests/tools/test_trace_start.py
 run 查看器日语界面 $PY tests/tools/test_trace_i18n.py
